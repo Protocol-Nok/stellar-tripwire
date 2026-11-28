@@ -5,6 +5,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- `linter/`: third and final RFP-named rule, `participants-from-envelope`.
+  Flags an operation-type dispatch table (an object literal keyed by
+  operation-type strings) looked up and called with no fallback for a type
+  it doesn't cover — the CAP-0073/wallet-backend#731 shape, generalized.
+  This was deferred earlier after a real search for a TypeScript example
+  found nothing; research for `docs/cap-coverage.md` turned up a real,
+  public, MIT-licensed Stellar effects-parsing library
+  (`hawthorne-abendsen/tx-meta-effects-parser`) whose dispatch table has no
+  `invokeHostFunction` key at all. Not reported as a live bug: the library
+  has been dormant since 2023, predates Soroban support entirely, and is
+  marked private in its own `package.json` — used here only as the real
+  basis for the rule's pattern, with a verbatim excerpt in the rule's own
+  test suite. Unlike the other two rules, the risky operation is recognized
+  by name as well as by type annotation, which is what lets it flag that
+  real plain-JavaScript example at all.
 - `docs/cap-coverage.md`: a per-CAP coverage audit, fetched from the real
   `stellar/stellar-protocol` CAP index rather than worked from memory. Five
   CAPs have real corpus/replay coverage; 18 more are real, read-in-depth

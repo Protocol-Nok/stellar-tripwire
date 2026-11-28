@@ -1,4 +1,5 @@
 import { rule as missingDepthCap } from './rules/missing-depth-cap.js';
+import { rule as participantsFromEnvelope } from './rules/participants-from-envelope.js';
 import { rule as unvalidatedFieldAsKey } from './rules/unvalidated-field-as-key.js';
 
 const plugin = {
@@ -9,6 +10,7 @@ const plugin = {
   rules: {
     'missing-depth-cap': missingDepthCap,
     'unvalidated-field-as-key': unvalidatedFieldAsKey,
+    'participants-from-envelope': participantsFromEnvelope,
   },
   configs: {},
 };
@@ -21,6 +23,7 @@ Object.assign(plugin.configs, {
     rules: {
       'stellar-ingestion/missing-depth-cap': 'error',
       'stellar-ingestion/unvalidated-field-as-key': 'error',
+      'stellar-ingestion/participants-from-envelope': 'error',
     },
   },
 });

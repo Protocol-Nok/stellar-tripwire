@@ -6,9 +6,7 @@ indexers. Part of [stellar-tripwire](https://github.com/Protocol-Nok/stellar-tri
 The [RFP this answers](https://stellar.gitbook.io/scf-handbook/scf-awards/scf-build/rfp-track)
 asks for a linter covering three mistakes: trusting unvalidated fields, missing
 depth/size caps on recursive structures, and deriving participants from the
-envelope instead of the meta. **This package covers the first two.** The third
-is real and unimplemented — see [Status](#status) for why, in detail, not
-quietly dropped.
+envelope instead of the meta. **This package covers all three.**
 
 ## Install
 
@@ -49,6 +47,7 @@ export default [
     rules: {
       'stellar-ingestion/missing-depth-cap': 'error',
       'stellar-ingestion/unvalidated-field-as-key': 'error',
+      'stellar-ingestion/participants-from-envelope': 'error',
     },
   },
 ];
@@ -60,58 +59,63 @@ export default [
 |---|---|
 | [`missing-depth-cap`](docs/missing-depth-cap.md) | A function that recurses on an `ScVal`, an authorization tree, or similar, with no apparent depth or size guard |
 | [`unvalidated-field-as-key`](docs/unvalidated-field-as-key.md) | A memo, muxed account, or Soroban authorization value used directly as a lookup key, with no canonicalization step first |
+| [`participants-from-envelope`](docs/participants-from-envelope.md) | A handler selected by looking up an operation's envelope type in a dispatch table, then called with no fallback for a type the table doesn't cover |
 
 ## Status
 
-Built and tested; not yet the full three-rule linter the RFP describes:
+All three RFP-named mistakes are covered:
 
-- ✅ **Missing depth/size caps** — `missing-depth-cap`, above.
-- ✅ **Trusting unvalidated fields** — `unvalidated-field-as-key`, above.
-  Scoped specifically to the key-usage case, built on the RFP's own named
+- ✅ **Missing depth/size caps** — `missing-depth-cap`.
+- ✅ **Trusting unvalidated fields** — `unvalidated-field-as-key`. Scoped
+  specifically to the key-usage case, built on the RFP's own named
   allow-list (memo, Soroban auth trees, muxed account IDs) rather than
-  general-purpose taint analysis, which stayed out of scope for the same
-  reason it did for the other rule.
-- ❌ **Deriving participants from the envelope instead of the meta** — not
-  started, after a real search, not a guess skipped for convenience: GitHub
-  code search across `@stellar/stellar-sdk`-using TypeScript repositories
-  (including known Stellar indexers from this project's own ecosystem
-  research) found no TypeScript codebase with a recognizable
-  "participants"/"effects"-from-envelope pattern to scope a rule against.
-  The only concrete instance of this exact bug this project has in hand is
-  [wallet-backend#731](https://github.com/stellar/wallet-backend/issues/731),
-  written in Go: effects are gated on the operation's envelope-sourced
-  `type`, so an operation type nobody anticipated (`InvokeHostFunction`
-  producing a trustline change via CAP-0073) silently produces no effect,
-  even though the ledger meta shows the change happened. Translating that
-  into a precise, low-false-positive TypeScript AST pattern — without a real
-  TypeScript example that has the bug — would mean guessing a shape and
-  publishing a rule nobody's code is known to match. Revisit if a concrete
-  TypeScript instance turns up.
+  general-purpose taint analysis.
+- ✅ **Deriving participants from the envelope instead of the meta** —
+  `participants-from-envelope`. Stalled for a real reason before this: a
+  low-false-positive AST pattern for this specific semantic mistake needed
+  a real example to check it against, and an earlier GitHub code search
+  across TypeScript repositories found none. Research for the
+  [per-CAP coverage manifest](https://github.com/Protocol-Nok/stellar-tripwire/blob/main/docs/cap-coverage.md)
+  turned one up: a real, public, MIT-licensed Stellar effects-parsing
+  library (dormant since 2023, predating Soroban) whose operation-type
+  dispatch table has no entry for `invokeHostFunction` at all — see the
+  rule's own doc page for the exact source and why this isn't reported as a
+  live bug. The rule's test suite includes that real excerpt, flagged
+  as-is, not a tidied-up stand-in for it.
 
 See the main repo's [ROADMAP.md](https://github.com/Protocol-Nok/stellar-tripwire/blob/main/ROADMAP.md).
 
 ## Known limitations
 
-Documented honestly rather than left for a user to discover. Shared by both
-rules:
+Documented honestly rather than left for a user to discover. Shared by all
+three rules:
 
 - **Name-based, not scope-based.** `missing-depth-cap` detects recursion by
   matching the function's own name as an identifier anywhere in its body.
-  `unvalidated-field-as-key` tracks a risky-typed name across the whole file
-  once declared. Neither does real scope resolution, so a nested function or
-  variable that shadows a tracked name, in either rule, is a false positive.
+  `unvalidated-field-as-key` and `participants-from-envelope` each track a
+  risky name across the whole file once seen. None of the three does real
+  scope resolution, so a nested function or variable that shadows a tracked
+  name is a false positive (or a missed case) in any of them.
 
-- **Syntactic typing only, in both rules.** A risky parameter or variable is
-  recognized by its explicit type annotation (`entry: SorobanAuthorizationEntry`)
-  textually, via `@typescript-eslint/parser` without a type-checked project. A
-  destructured parameter, an inferred type, or a type imported under an alias
-  is invisible to both rules.
-- **The risky-type list is configurable but has a default, in both rules.**
-  See each rule's own doc page for its `riskyTypes` option if your codebase
-  uses different names for these shapes.
+- **Syntactic typing only, where typing is used at all.** A risky parameter
+  or variable is recognized by its explicit type annotation
+  (`entry: SorobanAuthorizationEntry`) textually, via
+  `@typescript-eslint/parser` without a type-checked project. A destructured
+  parameter, an inferred type, or a type imported under an alias is
+  invisible to type-based detection in all three rules. `participants-from-envelope`
+  is the exception in one direction: it also recognizes a risky *name* with
+  no type annotation at all (its default `riskyNames`), which is what lets
+  it flag its own real grounding example — a plain JavaScript file with no
+  types anywhere.
+- **The risky-type (and, for `participants-from-envelope`, risky-name) list
+  is configurable but has a default, in all three rules.** See each rule's
+  own doc page for its options if your codebase uses different names for
+  these shapes.
 
 Each rule's doc page (linked above) covers what's specific to it —
-`unvalidated-field-as-key`'s one-hop-only aliasing gap, for example.
+`unvalidated-field-as-key`'s one-hop-only aliasing gap,
+`participants-from-envelope`'s top-level-only dispatch-table tracking, and
+so on.
 
 ## Development
 

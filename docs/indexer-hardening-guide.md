@@ -79,9 +79,11 @@ operation type for efficiency, add an explicit test: for each ledger-entry
 type your indexer tracks, confirm you've checked *every* operation type that
 CAPs allow to produce it — not just the "obvious" one.
 
-This project's own `linter/` doesn't yet have a rule for this one; see
-[`linter/README.md`](../linter/README.md#status) for why, stated plainly
-rather than guessed at.
+This project's own `linter/` now has a rule for this one:
+[`participants-from-envelope`](../linter/docs/participants-from-envelope.md),
+which flags an operation-type dispatch table used to select a handler with
+no fallback for a type it doesn't cover — see its doc page for the real
+public library that pattern was found in.
 
 ## 4. Muxed and signed-payload addresses
 

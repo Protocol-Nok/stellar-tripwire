@@ -9,7 +9,7 @@
 
 Every application that reads the ledger decodes XDR, and rare shapes keep breaking those readers because nobody tested them. A fix lands in one SDK and never reaches the others. Tripwire turns each of those bugs into a regression test that every implementation can run.
 
-> Status: early. Four adapters (JavaScript, Go, Java, Python), five corpus entries (one captured from a real ledger, four synthetic), six check kinds, an indexer replay harness with two entries and two reference indexers, and two of three planned linter rules. See [Roadmap](ROADMAP.md).
+> Status: early. Four adapters (JavaScript, Go, Java, Python), five corpus entries (one captured from a real ledger, four synthetic), six check kinds, an indexer replay harness with two entries and two reference indexers, and all three planned linter rules. See [Roadmap](ROADMAP.md).
 
 ## What it already catches
 
@@ -102,13 +102,21 @@ both of its dropped observations, not just one.
 ## Linter
 
 The RFP this project answers also asks for a linter catching three ingestion
-mistakes. [`linter/`](linter) is an ESLint plugin now covering two of them:
-missing depth/size caps on recursive structures, and trusting an unvalidated
-field (memo, muxed account, Soroban authorization tree) as a lookup key. The
-third — deriving participants from the envelope instead of the meta — stays
-unimplemented after a real search for a TypeScript example to scope it
-against came up empty; see [`linter/README.md`](linter/README.md#status) for
-the full account, not a shrug.
+mistakes. [`linter/`](linter) is an ESLint plugin now covering all three:
+missing depth/size caps on recursive structures, trusting an unvalidated
+field (memo, muxed account, Soroban authorization tree) as a lookup key, and
+deriving participants from the envelope instead of the meta.
+
+The third rule (`participants-from-envelope`) was blocked for a while on a
+real reason, not a shrug: a low-false-positive AST pattern for that specific
+semantic mistake needed a real example to check it against, and an earlier
+search found none. Research for the [per-CAP coverage manifest](docs/cap-coverage.md)
+turned one up: a real, public, MIT-licensed Stellar effects-parsing library
+whose operation-type dispatch table has no entry for `invokeHostFunction` at
+all — the exact CAP-0073 shape wallet-backend#731 describes, just in a
+different codebase. See [`linter/README.md`](linter/README.md#status) for
+the full account, including why this isn't reported as a live bug in that
+library (it's been dormant since 2023, before Soroban).
 
 ## Indexer-hardening guide
 

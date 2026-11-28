@@ -74,16 +74,19 @@ a merged PR; see the linked issue for detail.
       first. Built on the RFP's own named allow-list (memo, Soroban auth
       trees, muxed account IDs), not general taint analysis. See
       `linter/README.md` and `linter/docs/unvalidated-field-as-key.md`.
-- [ ] `participants-from-envelope`: searched GitHub code search across
-      `@stellar/stellar-sdk`-using TypeScript repos, including known Stellar
-      indexers from this project's own ecosystem research — found no
-      TypeScript example of this bug to scope a rule against. The one real
-      instance in hand, wallet-backend#731, is Go: effects are gated on the
-      operation's envelope `type`, so `InvokeHostFunction` producing a
-      trustline change via CAP-0073 silently gets no effect even though the
-      ledger meta shows it happened. Guessing a TypeScript AST shape for a
-      bug with no known TypeScript instance risked a rule nobody's code
-      matches; still deferred, now for a documented reason, not a shrug.
+- [x] `participants-from-envelope`: flags an operation-type dispatch table
+      (a `{opType: handlerFn, ...}` object literal) looked up and called
+      with no fallback for a type it doesn't cover. Blocked for a while on
+      a real reason — an earlier GitHub code search for a TypeScript
+      instance to scope the rule against came up empty — until research for
+      the per-CAP coverage manifest turned up a real, public, MIT-licensed
+      Stellar effects-parsing library whose dispatch table has no
+      `invokeHostFunction` key at all (dormant since 2023, predating
+      Soroban; not reported as a live bug — see `linter/docs/participants-from-envelope.md`
+      for why). Recognizes the risky operation by *name* with no type
+      annotation needed, unlike the other two rules, which is what lets it
+      flag that real plain-JavaScript example directly — its own test suite
+      includes the real excerpt, flagged as-is.
 - [ ] Publish `linter/` to npm (currently install-from-source only)
 
 ## Later
