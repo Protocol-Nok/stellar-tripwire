@@ -1,10 +1,10 @@
 import type { TSESTree } from '@typescript-eslint/utils';
 import { createRule } from '../rule-creator.js';
 
-// The RFP this linter answers names these three categories as fields stellar-core
-// validates less than everything else, or passes through untouched: "memos, Soroban
-// authorization trees, muxed account IDs." These are the real type names
-// @stellar/stellar-sdk exports for them -- not a guessed shape.
+// These three categories are fields stellar-core validates less than everything
+// else, or passes through untouched: memos, Soroban authorization trees, muxed
+// account IDs. These are the real type names @stellar/stellar-sdk exports for
+// them -- not a guessed shape.
 const DEFAULT_RISKY_TYPES = [
   'Memo',
   'MuxedAccount',

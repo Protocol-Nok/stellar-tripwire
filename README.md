@@ -60,9 +60,9 @@ plainly as a real result, not a gap: see
 
 ## Indexer replay harness
 
-Everything above tests whether an SDK decodes one value correctly. The RFP
-also asks for something at the ledger level: whether an *indexer* extracts
-the right facts when it processes a whole ledger. [`tripwire-replay`](crates/tripwire-replay)
+Everything above tests whether an SDK decodes one value correctly. This also
+covers something at the ledger level: whether an *indexer* extracts the
+right facts when it processes a whole ledger. [`tripwire-replay`](crates/tripwire-replay)
 builds minimal, structurally valid synthetic `LedgerCloseMeta` values from
 the official `stellar-xdr` types, and `tripwire replay run` compares what an
 indexer adapter reports it observed against what the manifest expects
@@ -101,8 +101,8 @@ both of its dropped observations, not just one.
 
 ## Linter
 
-The RFP this project answers also asks for a linter catching three ingestion
-mistakes. [`linter/`](linter) is an ESLint plugin now covering all three:
+This project also includes a linter catching three ingestion mistakes.
+[`linter/`](linter) is an ESLint plugin now covering all three:
 missing depth/size caps on recursive structures, trusting an unvalidated
 field (memo, muxed account, Soroban authorization tree) as a lookup key, and
 deriving participants from the envelope instead of the meta.
@@ -120,12 +120,12 @@ library (it's been dormant since 2023, before Soroban).
 
 ## Indexer-hardening guide
 
-The RFP also asks for a field-by-field guide an indexer author can follow.
+This also includes a field-by-field guide an indexer author can follow.
 [`docs/indexer-hardening-guide.md`](docs/indexer-hardening-guide.md) covers
 validated vs. unvalidated fields, depth/size caps, deriving participants
 from the meta, and muxed/signed-payload handling — every specific claim
-sourced, marked as a draft pending the core-or-platform-engineer review the
-RFP itself asks for before this goes anywhere official.
+sourced, marked as a draft pending a core-or-platform-engineer review
+before this goes anywhere official.
 
 ## Per-CAP coverage
 

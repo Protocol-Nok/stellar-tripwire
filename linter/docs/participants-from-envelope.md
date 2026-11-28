@@ -6,11 +6,10 @@ called with no fallback for a type the table doesn't cover.
 
 ## Why this matters
 
-This is the [SCF RFP](https://stellar.gitbook.io/scf-handbook/scf-awards/scf-build/rfp-track)'s
-third named mistake: deriving participants or effects from the transaction's
-*envelope* (which operation the submitter claims ran) instead of the ledger
-*meta* (what `stellar-core` actually changed). The concrete instance this
-project has in hand is [wallet-backend#731](https://github.com/stellar/wallet-backend/issues/731):
+This is a real ingestion mistake: deriving participants or effects from the
+transaction's *envelope* (which operation the submitter claims ran) instead
+of the ledger *meta* (what `stellar-core` actually changed). The concrete
+instance this project has in hand is [wallet-backend#731](https://github.com/stellar/wallet-backend/issues/731):
 effects were generated only under a `ChangeTrust` operation's own code path,
 so when CAP-0073 let a Soroban `InvokeHostFunction` call into the Stellar
 Asset Contract's `trust()` create a real trustline, nothing dispatched on

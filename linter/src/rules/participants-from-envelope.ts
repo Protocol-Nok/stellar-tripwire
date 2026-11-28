@@ -1,9 +1,9 @@
 import type { TSESTree } from '@typescript-eslint/utils';
 import { createRule } from '../rule-creator.js';
 
-// The RFP names this directly: deriving participants/effects from the operation's
-// envelope type instead of the ledger meta. The real-world shape this rule is scoped
-// against is a module-level dispatch table keyed by an operation's `type` string,
+// The ingestion mistake this rule targets: deriving participants/effects from the
+// operation's envelope type instead of the ledger meta. The real-world shape this rule
+// is scoped against is a module-level dispatch table keyed by an operation's `type` string,
 // looked up and called with no fallback for a type the table's author didn't
 // anticipate -- see docs/participants-from-envelope.md for the real (if dormant)
 // public library this was found in, and why a CAP can make that table's coverage wrong

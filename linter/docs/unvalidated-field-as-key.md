@@ -7,11 +7,10 @@ step in between.
 
 ## Why this matters
 
-The [SCF RFP](https://stellar.gitbook.io/scf-handbook/scf-awards/scf-build/rfp-track)
-this linter answers names the general risk directly: `stellar-core` validates
-some transaction fields (signatures, sequence numbers, fees, time bounds) and
-passes others through untouched — "memos, Soroban authorization trees, muxed
-account IDs." An indexer that treats one of those fields as already
+`stellar-core` validates some transaction fields (signatures, sequence
+numbers, fees, time bounds) and passes others through untouched — memos,
+Soroban authorization trees, muxed account IDs. An indexer that treats one
+of those fields as already
 canonical, and uses it as a lookup key without deriving an explicit canonical
 form first, can silently merge entries that should stay distinct, or split
 one logical entry across two keys that never collide when they should.
@@ -55,7 +54,7 @@ cache that never hits.
 ```
 
 `riskyTypes` (default shown above — the real type names `@stellar/stellar-sdk`
-exports for these three RFP-named categories) — which parameter or variable
+exports for these three categories) — which parameter or variable
 type names mark a value as risky. Only a plain `Identifier` with an explicit
 `TSTypeReference` annotation is recognized; see "Known limitations" in the
 package README.

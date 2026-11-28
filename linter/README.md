@@ -3,10 +3,9 @@
 ESLint rules that catch ingestion mistakes which have broken real Stellar
 indexers. Part of [stellar-tripwire](https://github.com/Protocol-Nok/stellar-tripwire).
 
-The [RFP this answers](https://stellar.gitbook.io/scf-handbook/scf-awards/scf-build/rfp-track)
-asks for a linter covering three mistakes: trusting unvalidated fields, missing
-depth/size caps on recursive structures, and deriving participants from the
-envelope instead of the meta. **This package covers all three.**
+This package covers three ingestion mistakes: trusting unvalidated fields,
+missing depth/size caps on recursive structures, and deriving participants
+from the envelope instead of the meta.
 
 ## Install
 
@@ -63,13 +62,13 @@ export default [
 
 ## Status
 
-All three RFP-named mistakes are covered:
+All three named mistakes are covered:
 
 - ✅ **Missing depth/size caps** — `missing-depth-cap`.
 - ✅ **Trusting unvalidated fields** — `unvalidated-field-as-key`. Scoped
-  specifically to the key-usage case, built on the RFP's own named
-  allow-list (memo, Soroban auth trees, muxed account IDs) rather than
-  general-purpose taint analysis.
+  specifically to the key-usage case, built on a named allow-list (memo,
+  Soroban auth trees, muxed account IDs) rather than general-purpose taint
+  analysis.
 - ✅ **Deriving participants from the envelope instead of the meta** —
   `participants-from-envelope`. Stalled for a real reason before this: a
   low-false-positive AST pattern for this specific semantic mistake needed

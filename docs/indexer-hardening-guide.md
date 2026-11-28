@@ -1,18 +1,16 @@
 # Hardening a Stellar indexer: a field-by-field guide
 
-**Status: draft.** This follows the outline the [SCF RFP](https://stellar.gitbook.io/scf-handbook/scf-awards/scf-build/rfp-track)
-this project answers asks for, and every specific claim below is sourced —
-either to the [SCF RFP's own text](#sources), to a sibling SDK's own stated
-understanding of the network rule, to Stellar's developer docs, or to a public
-sighting where a real indexer broke. Where a claim is secondary rather than
-read from `stellar-core` itself, that's said plainly. The RFP that asked for
-this guide also says publication should be **gated on review by a core or
-platform engineer** before it goes anywhere official — treat this as a
-well-sourced draft for that review, not the final word.
+**Status: draft.** Every specific claim below is sourced — either to a
+sibling SDK's own stated understanding of the network rule, to Stellar's
+developer docs, or to a public sighting where a real indexer broke. Where a
+claim is secondary rather than read from `stellar-core` itself, that's said
+plainly. Publication should be **gated on review by a core or platform
+engineer** before it goes anywhere official — treat this as a well-sourced
+draft for that review, not the final word.
 
 ## 1. Validated vs. unvalidated fields
 
-Two rules run through this whole guide, both stated in the RFP itself:
+Two rules run through this whole guide:
 
 1. `stellar-core` validates some fields of a transaction — signatures,
    sequence numbers, fees, time bounds — and passes others through
@@ -141,8 +139,7 @@ the original value was gone.
 
 ## Sources
 
-Direct: the [SCF RFP](https://stellar.gitbook.io/scf-handbook/scf-awards/scf-build/rfp-track)
-this project answers; [wallet-backend#716](https://github.com/stellar/wallet-backend/issues/716)
+Direct: [wallet-backend#716](https://github.com/stellar/wallet-backend/issues/716)
 and [#731](https://github.com/stellar/wallet-backend/issues/731); Stellar's
 [transaction lifecycle](https://developers.stellar.org/docs/learn/fundamentals/transactions/transaction-lifecycle)
 and [Soroban authorization](https://developers.stellar.org/docs/build/guides/transactions/signing-soroban-invocations)

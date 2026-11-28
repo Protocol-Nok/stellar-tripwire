@@ -71,7 +71,7 @@ a merged PR; see the linked issue for detail.
 - [x] `unvalidated-field-as-key`: flags a memo, muxed account, or Soroban
       authorization value used directly as a lookup key (object property,
       `Map`/`Set` method, template literal), with no canonicalization step
-      first. Built on the RFP's own named allow-list (memo, Soroban auth
+      first. Built on a named allow-list (memo, Soroban auth
       trees, muxed account IDs), not general taint analysis. See
       `linter/README.md` and `linter/docs/unvalidated-field-as-key.md`.
 - [x] `participants-from-envelope`: flags an operation-type dispatch table
@@ -120,12 +120,11 @@ a merged PR; see the linked issue for detail.
       CAP-40 bug. `scripts/prove-detection-replay.sh` asserts both of the
       broken indexer's drops, not just one.
 - [x] Indexer-hardening guide, publishable on developers.stellar.org (after
-      the core/platform-engineer review the RFP itself asks for):
+      a core/platform-engineer review):
       `docs/indexer-hardening-guide.md`. Every specific claim sourced —
-      the RFP's own text, the two real wallet-backend sightings, Stellar's
-      developer docs — with secondary (not `stellar-core`-source-verified)
-      claims marked inline, exactly the kind the RFP's own review gate
-      exists to catch.
+      the two real wallet-backend sightings, Stellar's developer docs —
+      with secondary (not `stellar-core`-source-verified) claims marked
+      inline, exactly the kind that review gate exists to catch.
 - [x] Per-CAP coverage manifest: [`docs/cap-coverage.md`](docs/cap-coverage.md).
       Fetched the real CAP list from `stellar/stellar-protocol` rather than
       working from memory — which caught real surprises, e.g. CAP-0087's

@@ -7,7 +7,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [0.1.6]
 
 ### Added
-- `linter/`: third and final RFP-named rule, `participants-from-envelope`.
+- `linter/`: third and final linter rule, `participants-from-envelope`.
   Flags an operation-type dispatch table (an object literal keyed by
   operation-type strings) looked up and called with no fallback for a type
   it doesn't cover — the CAP-0073/wallet-backend#731 shape, generalized.
@@ -36,7 +36,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   entry IDs against what `tripwire generate`/`replay generate` actually
   produce, wired into CI so a renamed or removed entry fails the build.
 - Indexer replay harness (`tripwire-replay`, `tripwire replay generate|verify|run`):
-  the RFP's other requested piece, distinct from the SDK-level `run`. An
+  a different kind of check from the SDK-level `run`. An
   indexer adapter reads a corpus of whole, synthetic-but-structurally-valid
   `LedgerCloseMeta` values (built from the official `stellar-xdr` types —
   `GeneralizedTransactionSet`, `LedgerHeader`, per-operation
@@ -86,18 +86,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   as a real finding in `ROADMAP.md`, not left as an unexplained gap.
 - `linter/`: second rule, `unvalidated-field-as-key`, flagging a memo, muxed
   account, or Soroban authorization value used directly as a lookup key with
-  no canonicalization first. Built on the RFP's own named allow-list of
-  unvalidated fields. The third rule (`participants-from-envelope`) stays
-  deferred after a real GitHub code search for a TypeScript instance of the
-  bug came up empty; see `linter/README.md`'s Status section.
-- `docs/indexer-hardening-guide.md`: the RFP's requested field-by-field
-  guide (validated vs. unvalidated fields, depth/size caps, participants
-  from meta not the envelope, muxed/signed-payload handling, a checklist).
-  Every specific claim sourced to the RFP's own text, a sibling SDK's stated
-  understanding of the network rule, Stellar's developer docs, or a public
-  sighting; secondary claims not verified against `stellar-core`'s own
-  source are marked inline. Marked as a draft pending the core-or-platform-
-  engineer review the RFP itself asks for.
+  no canonicalization first. Built on a named allow-list of unvalidated
+  fields. The third rule (`participants-from-envelope`) stays deferred
+  after a real GitHub code search for a TypeScript instance of the bug
+  came up empty; see `linter/README.md`'s Status section.
+- `docs/indexer-hardening-guide.md`: a field-by-field guide (validated vs.
+  unvalidated fields, depth/size caps, participants from meta not the
+  envelope, muxed/signed-payload handling, a checklist). Every specific
+  claim sourced to a sibling SDK's stated understanding of the network
+  rule, Stellar's developer docs, or a public sighting; secondary claims
+  not verified against `stellar-core`'s own source are marked inline.
+  Marked as a draft pending a core-or-platform-engineer review.
 
 ## [0.1.5]
 

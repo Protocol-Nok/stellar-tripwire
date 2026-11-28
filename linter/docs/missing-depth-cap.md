@@ -8,10 +8,8 @@ Flags a function that recurses on a risky nested-structure parameter — an
 A Soroban authorization tree, or a nested `ScVal` map or vector, is structured
 data an attacker controls: they build the transaction. An indexer that
 recursively walks one with no limit can be made to recurse arbitrarily deep,
-exhausting the stack. This is exactly the "missing depth and size caps on
-recursive structures such as authorization trees and nested ScVals" mistake
-named in the [SCF RFP](https://stellar.gitbook.io/scf-handbook/scf-awards/scf-build/rfp-track)
-this linter answers.
+exhausting the stack — missing depth and size caps on recursive structures
+such as authorization trees and nested `ScVal`s.
 
 ## Examples
 
