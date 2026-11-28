@@ -4,6 +4,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.1.6]
+
 ### Added
 - `linter/`: third and final RFP-named rule, `participants-from-envelope`.
   Flags an operation-type dispatch table (an object literal keyed by
