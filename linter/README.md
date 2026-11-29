@@ -1,4 +1,4 @@
-# @protocol-nok/eslint-plugin-stellar-ingestion
+# eslint-plugin-stellar-ingestion
 
 ESLint rules that catch ingestion mistakes which have broken real Stellar
 indexers. Part of [stellar-tripwire](https://github.com/Protocol-Nok/stellar-tripwire).
@@ -27,7 +27,7 @@ workspace) doesn't have.
 
 ```js
 // eslint.config.js
-import stellarIngestion from '@protocol-nok/eslint-plugin-stellar-ingestion';
+import stellarIngestion from 'eslint-plugin-stellar-ingestion';
 
 export default [
   stellarIngestion.configs.recommended,
@@ -38,7 +38,7 @@ export default [
 Or enable the rule individually:
 
 ```js
-import stellarIngestion from '@protocol-nok/eslint-plugin-stellar-ingestion';
+import stellarIngestion from 'eslint-plugin-stellar-ingestion';
 
 export default [
   {

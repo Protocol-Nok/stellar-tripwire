@@ -4,7 +4,7 @@ import { rule as unvalidatedFieldAsKey } from './rules/unvalidated-field-as-key.
 
 const plugin = {
   meta: {
-    name: '@protocol-nok/eslint-plugin-stellar-ingestion',
+    name: 'eslint-plugin-stellar-ingestion',
     version: '0.1.0',
   },
   rules: {

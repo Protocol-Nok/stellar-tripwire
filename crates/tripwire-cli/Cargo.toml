@@ -1,11 +1,15 @@
 [package]
-name = "tripwire"
+name = "stellar-tripwire"
 description = "Run the stellar-tripwire ledger conformance corpus against SDKs and indexers"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
+
+[[bin]]
+name = "tripwire"
+path = "src/main.rs"
 
 [dependencies]
 tripwire-corpus = { path = "../tripwire-corpus" }

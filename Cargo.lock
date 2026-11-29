@@ -933,6 +933,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "stellar-tripwire"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "assert_cmd",
+ "clap",
+ "predicates",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tripwire-corpus",
+ "tripwire-replay",
+]
+
+[[package]]
 name = "stellar-xdr"
 version = "30.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1027,21 +1042,6 @@ checksum = "71e552d1249bf61ac2a52db88179fd0673def1e1ad8243a00d9ec9ed71fee3dd"
 dependencies = [
  "num-conv",
  "time-core",
-]
-
-[[package]]
-name = "tripwire"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "assert_cmd",
- "clap",
- "predicates",
- "serde",
- "serde_json",
- "tempfile",
- "tripwire-corpus",
- "tripwire-replay",
 ]
 
 [[package]]
