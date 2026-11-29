@@ -28,7 +28,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with: { targets: "${{ matrix.target }}" }
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release -p tripwire --target ${{ matrix.target }}
+      - run: cargo build --release -p stellar-tripwire --target ${{ matrix.target }}
       - name: package (unix)
         if: matrix.archive == 'tar.gz'
         shell: bash

@@ -13,7 +13,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
-cargo build -q -p tripwire
+cargo build -q -p stellar-tripwire
 bin=target/debug/tripwire
 "$bin" generate "$work/corpus" >/dev/null
 

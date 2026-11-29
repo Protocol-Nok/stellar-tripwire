@@ -10,7 +10,7 @@ PRE_FIX="${PRE_FIX:-v0.7.1}"   # before xdr.NewPoolId ordered by raw bytes
 FIXED="${FIXED:-v0.9.0}"
 
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
-cargo build -q -p tripwire
+cargo build -q -p stellar-tripwire
 bin=target/debug/tripwire
 "$bin" generate "$work/corpus" >/dev/null
 

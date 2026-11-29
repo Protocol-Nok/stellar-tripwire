@@ -16,12 +16,12 @@ jobs:
       - run: cargo test
       - name: corpus is consistent and reproducible
         run: |
-          cargo run -q -p tripwire -- generate "$RUNNER_TEMP/corpus"
-          cargo run -q -p tripwire -- verify "$RUNNER_TEMP/corpus" --regen
+          cargo run -q -p stellar-tripwire -- generate "$RUNNER_TEMP/corpus"
+          cargo run -q -p stellar-tripwire -- verify "$RUNNER_TEMP/corpus" --regen
       - name: replay corpus is consistent and reproducible
         run: |
-          cargo run -q -p tripwire -- replay generate "$RUNNER_TEMP/replay-corpus"
-          cargo run -q -p tripwire -- replay verify "$RUNNER_TEMP/replay-corpus" --regen
+          cargo run -q -p stellar-tripwire -- replay generate "$RUNNER_TEMP/replay-corpus"
+          cargo run -q -p stellar-tripwire -- replay verify "$RUNNER_TEMP/replay-corpus" --regen
       - name: per-CAP coverage manifest matches what the generators produce
         run: ./scripts/check-cap-coverage.sh
   go:

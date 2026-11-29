@@ -9,7 +9,7 @@ PRE_FIX="${PRE_FIX:-17.2.0}"      # before js-stellar-sdk #1766, #1785, #1789 we
 FIXED="${FIXED:-17.4.0}"
 
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
-cargo build -q -p tripwire
+cargo build -q -p stellar-tripwire
 bin=target/debug/tripwire
 "$bin" generate "$work/corpus" >/dev/null
 
