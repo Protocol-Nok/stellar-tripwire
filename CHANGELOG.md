@@ -4,6 +4,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- `docs/wallet-backend-validation.md`: the replay corpus's two observations run against a
+  real target indexer's actual, unmodified ingestion code for the first time — SDF's
+  [`stellar/wallet-backend`](https://github.com/stellar/wallet-backend), the repo both
+  bugs originate from. A probe added to a fork
+  ([`AyRenal/wallet-backend`](https://github.com/AyRenal/wallet-backend), no upstream file
+  touched) drives wallet-backend's real `EffectsProcessor`/`SACEventsProcessor` directly:
+  clean pass on current `main`, isolated drop at each bug's own pre-fix parent commit
+  (`2a0a84ea` for #716, `764a4f5b` for #731). Required bypassing
+  `ingest.LedgerTransactionReader` (it matches transactions by re-hashing envelopes
+  against a `transaction_hash` field this project's synthetic ledgers deliberately leave
+  zeroed) in favor of positional construction from `xdr.LedgerCloseMeta`'s own accessors,
+  valid for the single-transaction ledgers this corpus has today — see the doc for the
+  full mechanism and two schema judgment calls (signer-key storability, SAC asset
+  identity).
+
 ## [0.1.6]
 
 ### Added
