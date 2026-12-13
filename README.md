@@ -9,7 +9,7 @@
 
 Every application that reads the ledger decodes XDR, and rare shapes keep breaking those readers because nobody tested them. A fix lands in one SDK and never reaches the others. Tripwire turns each of those bugs into a regression test that every implementation can run.
 
-> Status: early. Four adapters (JavaScript, Go, Java, Python), five corpus entries (one captured from a real ledger, four synthetic), six check kinds, an indexer replay harness with two entries and two reference indexers, and all three planned linter rules. See [Roadmap](ROADMAP.md).
+> Status: early. Four adapters (JavaScript, Go, Java, Python), six corpus entries (one captured from a real ledger, five synthetic), six check kinds, an indexer replay harness with two entries and two reference indexers, and all three planned linter rules. See [Roadmap](ROADMAP.md).
 
 ## What it already catches
 
@@ -30,6 +30,12 @@ real transaction from Stellar testnet (ledger 4437357, the exact ledger
 already containing this shape), checked in verbatim. It currently passes against
 both SDK releases above; see [ADR 0003](docs/adr/0003-captured-entry-provenance.md)
 for how captured entries are sourced and verified.
+
+A sixth entry, `soroban-auth-nested-address-credentials`, has no sighting. It's there
+because the [per-CAP audit](docs/cap-coverage.md) found that no entry had ever
+populated a `SorobanAuthorizationEntry` (CAP-0046-11). It has address credentials with
+a nonce of `i64::MIN` and a three-level invocation tree. All four adapters decode and
+re-encode it byte for byte on their current SDKs, and so does JS 17.2.0.
 
 The [Go adapter](adapters/go) independently confirms a different real bug of the
 same class: [`github.com/stellar/go-stellar-sdk`](https://github.com/stellar/go-stellar-sdk)`@v0.7.1`'s

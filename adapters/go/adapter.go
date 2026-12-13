@@ -116,6 +116,11 @@ func checkRoundtrip(e entry, raw []byte) result {
 		if err = v.UnmarshalBinary(raw); err == nil {
 			again, err = v.MarshalBinary()
 		}
+	case "SorobanAuthorizationEntry":
+		var v xdr.SorobanAuthorizationEntry
+		if err = v.UnmarshalBinary(raw); err == nil {
+			again, err = v.MarshalBinary()
+		}
 	default:
 		return unsupported("unknown xdr_type " + e.XdrType)
 	}
