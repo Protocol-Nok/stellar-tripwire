@@ -60,4 +60,14 @@ pub enum Observation {
     /// into the Stellar Asset Contract's `trust()` (CAP-0073), not only via a classic
     /// `ChangeTrust` operation -- an indexer that only looks for the latter misses it.
     TrustlineCreated { account_id: String, asset: String },
+    /// `amount` (a decimal integer string, in stroops) of `asset` (canonical `CODE:ISSUER`,
+    /// or `"native"`) moved from `from` to `to`. Since CAP-0067 a classic operation reports
+    /// this as a SAC-shaped `transfer` contract event in its operation meta. An indexer
+    /// that only reads events from Soroban transactions misses it.
+    AssetTransferred {
+        from: String,
+        to: String,
+        asset: String,
+        amount: String,
+    },
 }

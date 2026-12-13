@@ -138,3 +138,93 @@ fn the_cap73_entry_reports_a_trustline_created_by_invoke_host_function() {
         other => panic!("expected a TrustlineCreated observation, got {other:?}"),
     }
 }
+
+#[test]
+fn the_cap67_entry_carries_its_transfer_only_as_a_classic_operation_event() {
+    // The operation is a classic Payment, the transaction has no Soroban meta, and the
+    // transfer appears only as a CAP-0067 event under the asset's SAC address, which is
+    // recomputed here rather than reusing the generator's own derivation.
+    use stellar_xdr::{
+        AlphaNum4, Asset, AssetCode4, ContractEventBody, ContractId, ContractIdPreimage, Hash,
+        HashIdPreimage, HashIdPreimageContractId, LedgerCloseMeta, Limits, OperationBody, ReadXdr,
+        ScAddress, ScVal, TransactionEnvelope, TransactionMeta, WriteXdr,
+    };
+
+    let (entry, bytes) = generate_replay_entries()
+        .unwrap()
+        .into_iter()
+        .find(|(e, _)| e.id == "cap67-classic-payment-transfer-event-ledger")
+        .unwrap();
+    let LedgerCloseMeta::V2(v2) = LedgerCloseMeta::from_xdr(&bytes, Limits::none()).unwrap() else {
+        panic!("expected LedgerCloseMeta V2, the protocol 23+ shape")
+    };
+    let stellar_xdr::GeneralizedTransactionSet::V1(set) = &v2.tx_set;
+    let stellar_xdr::TransactionPhase::V0(components) = &set.phases[0] else {
+        panic!("expected a V0 phase")
+    };
+    let stellar_xdr::TxSetComponent::TxsetCompTxsMaybeDiscountedFee(c) = &components[0];
+    let TransactionEnvelope::Tx(tx) = &c.txs[0] else {
+        panic!("expected a v1 envelope")
+    };
+    let OperationBody::Payment(payment) = &tx.tx.operations[0].body else {
+        panic!("expected a classic Payment operation")
+    };
+
+    let TransactionMeta::V4(meta) = &v2.tx_processing[0].tx_apply_processing else {
+        panic!("expected TransactionMeta V4")
+    };
+    assert!(
+        meta.soroban_meta.is_none(),
+        "a classic transaction has no Soroban meta"
+    );
+    let event = &meta.operations[0].events[0];
+
+    let Asset::CreditAlphanum4(AlphaNum4 { asset_code, issuer }) = &payment.asset else {
+        panic!("expected a 4-character credit asset")
+    };
+    assert_eq!(*asset_code, AssetCode4(*b"USD\0"));
+    let preimage = HashIdPreimage::ContractId(HashIdPreimageContractId {
+        network_id: Hash(sha2_256(b"Test SDF Network ; September 2015")),
+        contract_id_preimage: ContractIdPreimage::Asset(payment.asset.clone()),
+    });
+    let sac = ContractId(Hash(sha2_256(&preimage.to_xdr(Limits::none()).unwrap())));
+    assert_eq!(event.contract_id.as_ref(), Some(&sac));
+
+    let ContractEventBody::V0(body) = &event.body;
+    assert_eq!(body.topics.len(), 4);
+    assert!(matches!(&body.topics[0], ScVal::Symbol(s) if s.to_string() == "transfer"));
+    let ScVal::Address(ScAddress::Account(to)) = &body.topics[2] else {
+        panic!("expected the destination account as topic 2")
+    };
+    let ScVal::I128(amount) = &body.data else {
+        panic!("expected a plain i128 amount (no memo, no muxed destination)")
+    };
+    assert_eq!((amount.hi, amount.lo), (0, payment.amount as u64));
+
+    assert_eq!(entry.observations.len(), 1);
+    match &entry.observations[0] {
+        tripwire_replay::Observation::AssetTransferred {
+            to: obs_to,
+            asset,
+            amount: obs_amount,
+            ..
+        } => {
+            assert_eq!(*obs_amount, payment.amount.to_string());
+            assert_eq!(*obs_to, account_strkey(to));
+            assert_eq!(*asset, format!("USD:{}", account_strkey(issuer)));
+        }
+        other => panic!("expected an AssetTransferred observation, got {other:?}"),
+    }
+}
+
+fn sha2_256(bytes: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes).into()
+}
+
+fn account_strkey(id: &stellar_xdr::AccountId) -> String {
+    let stellar_xdr::PublicKey::PublicKeyTypeEd25519(stellar_xdr::Uint256(k)) = &id.0;
+    stellar_strkey::ed25519::PublicKey(*k)
+        .to_string()
+        .to_string()
+}
