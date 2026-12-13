@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Proves the replay harness actually catches a dropped observation, not just that it can
 # print a report: runs the correct reference indexer and requires an all-PASS result, then
-# runs the deliberately broken one -- which reproduces two independent real bugs,
-# wallet-backend#716 (CAP-0040 signer truncation) and wallet-backend#731 (CAP-0073
-# trustline missed because effects are gated on envelope operation type) -- and requires
-# both entries to be caught as DROP. If this fails, the harness has stopped detecting them.
+# runs the deliberately broken one -- which reproduces three independent bugs,
+# wallet-backend#716 (CAP-0040 signer truncation), wallet-backend#731 (CAP-0073
+# trustline missed because effects are gated on envelope operation type) and the
+# pre-CAP-0067 assumption that only Soroban transactions emit events (a classic
+# Payment's transfer event missed) -- and requires all three entries to be caught as
+# DROP. If this fails, the harness has stopped detecting them.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -31,4 +33,7 @@ echo "$broken" | grep -q "DROP  captured-signed-payload-signer-ledger" || {
 echo "$broken" | grep -q "DROP  cap73-sac-trust-ledger" || {
   echo "NOT DETECTED: broken indexer's CAP-0073 envelope-type gating (wallet-backend#731)"; exit 1
 }
-echo "detection proven: both of the broken indexer's dropped observations were caught, the correct one passed clean"
+echo "$broken" | grep -q "DROP  cap67-classic-payment-transfer-event-ledger" || {
+  echo "NOT DETECTED: broken indexer's CAP-0067 Soroban-only event collection"; exit 1
+}
+echo "detection proven: all three of the broken indexer's dropped observations were caught, the correct one passed clean"

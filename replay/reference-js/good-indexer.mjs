@@ -8,7 +8,13 @@
 // every signer, whatever its length, instead of assuming a fixed size, and finds a
 // trustline creation from the entry changes alone, regardless of which operation type
 // produced it (so a Soroban InvokeHostFunction call creating one via CAP-0073 is caught
-// the same as a classic ChangeTrust operation).
+// the same as a classic ChangeTrust operation). It reads every LedgerCloseMeta and
+// TransactionMeta version it knows, not only the latest one it was written against: a
+// protocol-23 ledger (CAP-0063's LedgerCloseMetaV2 carrying CAP-0067's TransactionMetaV4)
+// moves both the operations and the contract events, and an indexer pinned to V1/V3 skips
+// that ledger without an error. And it takes contract events from wherever the meta
+// version puts them, never only from Soroban transactions, because since CAP-0067 a
+// classic Payment emits a SAC `transfer` event too.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,7 +22,52 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(path.join(path.dirname(fileURLToPath(import.meta.url)), 'x.js'));
-const { xdr, StrKey, SignerKey } = require('@stellar/stellar-sdk');
+const { xdr, StrKey, SignerKey, scValToNative } = require('@stellar/stellar-sdk');
+
+// The per-transaction meta of every LedgerCloseMeta version: V0 and V1 carry
+// TransactionResultMeta, V2 (CAP-0063) carries TransactionResultMetaV1. Both name it
+// txApplyProcessing.
+function transactionMetas(lcm) {
+  const ledger = lcm.v0 ?? lcm.v1 ?? lcm.v2;
+  if (!ledger) throw new Error(`unknown LedgerCloseMeta arm ${lcm.type}`);
+  return ledger.txProcessing.map((trm) => trm.txApplyProcessing);
+}
+
+// Operation metas plus every contract event of one transaction, from whichever arm the
+// meta uses. V3 puts events only in sorobanMeta (it assumed only Soroban emits them);
+// V4 (CAP-0067) puts each operation's events on that operation, including a classic one.
+function operationsAndEvents(meta) {
+  if (meta.operations) return { operations: meta.operations, events: [] }; // V0
+  const arm = meta.v1 ?? meta.v2 ?? meta.v3 ?? meta.v4;
+  if (!arm) throw new Error(`unknown TransactionMeta arm ${meta.type}`);
+  const events = meta.v4
+    ? arm.operations.flatMap((op) => op.events)
+    : (arm.sorobanMeta?.events ?? []);
+  return { operations: arm.operations, events };
+}
+
+// A CAP-0067 / SEP-41 transfer event: topics [transfer, from, to, asset], data either the
+// i128 amount or (with a memo or muxed destination) a map holding it under `amount`.
+// Reports the asset string the event carries; checking the emitting contract is the SAC
+// for that asset is a separate concern this reference indexer leaves out.
+function assetTransferred(event) {
+  if (event.type.name !== 'contract') return null;
+  const { topics, data } = event.body.v0;
+  if (topics.length !== 4) return null;
+  if (topics[0].sym === undefined || scValToNative(topics[0]) !== 'transfer') return null;
+  if (topics[1].address === undefined || topics[2].address === undefined) return null;
+  if (topics[3].str === undefined) return null;
+  const native = scValToNative(data);
+  const amount = typeof native === 'bigint' ? native : native?.amount;
+  if (typeof amount !== 'bigint') return null;
+  return {
+    kind: 'asset_transferred',
+    from: scValToNative(topics[1]),
+    to: scValToNative(topics[2]),
+    asset: String(scValToNative(topics[3])),
+    amount: amount.toString(),
+  };
+}
 
 // Canonical CODE:ISSUER form for a credit asset, "native" for XLM. Takes the ledger
 // meta's own TrustLineAsset, never anything from the operation envelope.
@@ -44,10 +95,9 @@ for (const entry of manifest.entries) {
   const bytes = fs.readFileSync(path.join(corpus, entry.file));
   const observations = [];
   try {
-    const ledger = xdr.LedgerCloseMeta.fromXDR(bytes).v1;
-    for (const trm of ledger.txProcessing) {
-      if (trm.txApplyProcessing.type !== 'v3') continue;
-      for (const opMeta of trm.txApplyProcessing.v3.operations) {
+    for (const meta of transactionMetas(xdr.LedgerCloseMeta.fromXDR(bytes))) {
+      const { operations, events } = operationsAndEvents(meta);
+      for (const opMeta of operations) {
         for (const change of opMeta.changes) {
           // Derived from the ledger meta's entry changes, not from the envelope's
           // operation type -- see docs/indexer-hardening-guide.md, section 3. This is
@@ -78,6 +128,10 @@ for (const entry of manifest.entries) {
             });
           }
         }
+      }
+      for (const event of events) {
+        const transfer = assetTransferred(event);
+        if (transfer) observations.push(transfer);
       }
     }
   } catch {

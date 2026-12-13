@@ -1,9 +1,14 @@
 # Validating the replay corpus against a real target indexer
 
-Every replay entry in this project claims to reproduce a real indexer bug
+The first two replay entries in this project each claim to reproduce a real indexer bug
 (wallet-backend#716, wallet-backend#731). Until now that claim rested on reading
 wallet-backend's source and reasoning about what it would do; it had never been checked
 against wallet-backend's actual ingestion code. This records that check.
+
+Scope: these runs used the two-entry corpus. The third entry,
+`cap67-classic-payment-transfer-event-ledger`, was added later. It is a protocol-23
+`LedgerCloseMetaV2` / `TransactionMetaV4` ledger and has no wallet-backend sighting, and
+this adapter doesn't emit `asset_transferred` yet, so it hasn't been run here.
 
 ## Setup
 

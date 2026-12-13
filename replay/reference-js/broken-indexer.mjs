@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A deliberately broken reference indexer, reproducing two real, independent bugs:
+// A deliberately broken reference indexer, reproducing three independent bugs:
 //
 // - wallet-backend#716 (CAP-0040): for a signed-payload signer, it stores/reports only
 //   the 32-byte ed25519 portion in the shape a plain Ed25519 signer needs, silently
@@ -10,8 +10,16 @@
 //   A trustline created by a Soroban InvokeHostFunction call into the Stellar Asset
 //   Contract's trust() is real on the ledger but has no matching code path here, so it's
 //   silently missed.
+// - CAP-0067: it reads contract events only from a transaction that has Soroban meta --
+//   the assumption CAP-0067's own design rationale names ("TransactionMetaV3 assumed
+//   events would only be emitted for Soroban"). Since protocol 23 a classic Payment of a
+//   credit asset emits a SAC `transfer` event on its operation meta with no Soroban meta
+//   at all, so the transfer is silently missed.
 //
-// Both bugs leave the indexer processing the ledger fine -- it just reports the wrong
+// It reads LedgerCloseMeta V1 and V2 and TransactionMeta V3 and V4 -- a protocol-23 ledger
+// isn't the bug here, so it must be a DROP and not a whole-ledger miss.
+//
+// All three bugs leave the indexer processing the ledger fine -- it just reports the wrong
 // fact, which the replay harness should catch as a DROP, not a crash.
 //
 //   node broken-indexer.mjs <corpus-dir>
@@ -24,7 +32,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(path.join(path.dirname(fileURLToPath(import.meta.url)), 'x.js'));
-const { xdr, StrKey, SignerKey } = require('@stellar/stellar-sdk');
+const { xdr, StrKey, SignerKey, scValToNative } = require('@stellar/stellar-sdk');
 const corpus = process.argv[2];
 if (!corpus) {
   console.error('usage: broken-indexer.mjs <corpus-dir>');
@@ -40,24 +48,61 @@ function canonicalAsset(trustLineAsset) {
 }
 
 const emit = (o) => process.stdout.write(JSON.stringify(o) + '\n');
-emit({ indexer: 'reference-js-broken-cap40-truncation-and-cap73-envelope-gating', version: '0.1.0' });
+emit({
+  indexer: 'reference-js-broken-cap40-truncation-cap73-envelope-gating-cap67-soroban-only-events',
+  version: '0.1.0',
+});
 
 // THE BUG (CAP-0073 / wallet-backend#731): only this one operation type's own code path
 // ever looks for a trustline change. A trustline created by any other operation type --
 // InvokeHostFunction included -- has no matching branch here and is silently missed.
 const OPERATION_TYPE_WITH_TRUSTLINE_HANDLING = 'changeTrust';
 
+// Same transfer-event parsing as the good indexer; the bug is in which events reach it.
+function assetTransferred(event) {
+  if (event.type.name !== 'contract') return null;
+  const { topics, data } = event.body.v0;
+  if (topics.length !== 4) return null;
+  if (topics[0].sym === undefined || scValToNative(topics[0]) !== 'transfer') return null;
+  if (topics[1].address === undefined || topics[2].address === undefined) return null;
+  if (topics[3].str === undefined) return null;
+  const native = scValToNative(data);
+  const amount = typeof native === 'bigint' ? native : native?.amount;
+  if (typeof amount !== 'bigint') return null;
+  return {
+    kind: 'asset_transferred',
+    from: scValToNative(topics[1]),
+    to: scValToNative(topics[2]),
+    asset: String(scValToNative(topics[3])),
+    amount: amount.toString(),
+  };
+}
+
 const manifest = JSON.parse(fs.readFileSync(path.join(corpus, 'manifest.json'), 'utf8'));
 for (const entry of manifest.entries) {
   const bytes = fs.readFileSync(path.join(corpus, entry.file));
   const observations = [];
   try {
-    const ledger = xdr.LedgerCloseMeta.fromXDR(bytes).v1;
+    const lcm = xdr.LedgerCloseMeta.fromXDR(bytes);
+    const ledger = lcm.v1 ?? lcm.v2;
     const envelopeOps = ledger.txSet.v1TxSet.phases[0].v0Components[0].txsMaybeDiscountedFee
       .txs[0].v1.tx.operations;
     for (const trm of ledger.txProcessing) {
-      if (trm.txApplyProcessing.type !== 'v3') continue;
-      for (const [opIndex, opMeta] of trm.txApplyProcessing.v3.operations.entries()) {
+      const meta = trm.txApplyProcessing.v3 ?? trm.txApplyProcessing.v4;
+      if (!meta) continue;
+      // THE BUG (CAP-0067): events only ever come from a Soroban transaction. A classic
+      // Payment's SAC transfer event sits on its V4 operation meta with sorobanMeta
+      // absent, so it never reaches the parser below.
+      const events = !meta.sorobanMeta
+        ? []
+        : trm.txApplyProcessing.v4
+          ? meta.operations.flatMap((op) => op.events)
+          : meta.sorobanMeta.events;
+      for (const event of events) {
+        const transfer = assetTransferred(event);
+        if (transfer) observations.push(transfer);
+      }
+      for (const [opIndex, opMeta] of meta.operations.entries()) {
         const opType = envelopeOps[opIndex].body.type;
         for (const change of opMeta.changes) {
           const entryData = change.updated ?? change.created;

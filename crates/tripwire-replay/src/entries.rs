@@ -2,19 +2,22 @@
 
 use anyhow::{Context, Result, bail};
 use stellar_xdr::{
-    AccountEntry, AccountEntryExt, AccountId, AlphaNum4, AssetCode4, ContractId, ExtensionPoint,
-    GeneralizedTransactionSet, Hash, HostFunction, InvokeContractArgs, InvokeHostFunctionOp,
-    InvokeHostFunctionResult, LedgerCloseMeta, LedgerCloseMetaExt, LedgerCloseMetaV1, LedgerEntry,
+    AccountEntry, AccountEntryExt, AccountId, AlphaNum4, Asset, AssetCode4, ContractEvent,
+    ContractEventBody, ContractEventType, ContractEventV0, ContractId, ContractIdPreimage,
+    ExtensionPoint, GeneralizedTransactionSet, Hash, HashIdPreimage, HashIdPreimageContractId,
+    HostFunction, Int128Parts, InvokeContractArgs, InvokeHostFunctionOp, InvokeHostFunctionResult,
+    LedgerCloseMeta, LedgerCloseMetaExt, LedgerCloseMetaV1, LedgerCloseMetaV2, LedgerEntry,
     LedgerEntryChange, LedgerEntryChanges, LedgerEntryData, LedgerEntryExt, LedgerHeader,
     LedgerHeaderExt, LedgerHeaderHistoryEntry, LedgerHeaderHistoryEntryExt, Limits, Memo,
-    MuxedAccount, Operation, OperationBody, OperationMeta, OperationResult, OperationResultTr,
-    Preconditions, PublicKey, ReadXdr, ScAddress, ScSymbol, SequenceNumber, SetOptionsResult,
-    Signer, StellarValue, StellarValueExt, String32, Thresholds, TimePoint, Transaction,
-    TransactionEnvelope, TransactionExt, TransactionMeta, TransactionMetaV3, TransactionPhase,
-    TransactionResult, TransactionResultExt, TransactionResultMeta, TransactionResultPair,
-    TransactionResultResult, TransactionSetV1, TransactionV1Envelope, TrustLineAsset,
-    TrustLineEntry, TrustLineEntryExt, TxSetComponent, TxSetComponentTxsMaybeDiscountedFee,
-    Uint256, VecM, WriteXdr,
+    MuxedAccount, Operation, OperationBody, OperationMeta, OperationMetaV2, OperationResult,
+    OperationResultTr, PaymentOp, PaymentResult, Preconditions, PublicKey, ReadXdr, ScAddress,
+    ScString, ScSymbol, ScVal, SequenceNumber, SetOptionsResult, Signer, StellarValue,
+    StellarValueExt, String32, StringM, Thresholds, TimePoint, Transaction, TransactionEnvelope,
+    TransactionEvent, TransactionEventStage, TransactionExt, TransactionMeta, TransactionMetaV3,
+    TransactionMetaV4, TransactionPhase, TransactionResult, TransactionResultExt,
+    TransactionResultMeta, TransactionResultMetaV1, TransactionResultPair, TransactionResultResult,
+    TransactionSetV1, TransactionV1Envelope, TrustLineAsset, TrustLineEntry, TrustLineEntryExt,
+    TxSetComponent, TxSetComponentTxsMaybeDiscountedFee, Uint256, VecM, WriteXdr,
 };
 
 use crate::manifest::{Observation, ReplayEntry, Source, SourceKind};
@@ -54,6 +57,45 @@ fn minimal_ledger_header(ledger_seq: u32, tx_set_hash: Hash) -> Result<LedgerHea
     })
 }
 
+/// A one-phase generalized transaction set holding only `tx`.
+fn single_tx_set(tx: &TransactionEnvelope) -> Result<GeneralizedTransactionSet> {
+    Ok(GeneralizedTransactionSet::V1(TransactionSetV1 {
+        previous_ledger_hash: zero_hash(),
+        phases: VecM::try_from(vec![TransactionPhase::V0(VecM::try_from(vec![
+            TxSetComponent::TxsetCompTxsMaybeDiscountedFee(TxSetComponentTxsMaybeDiscountedFee {
+                base_fee: None,
+                txs: VecM::try_from(vec![tx.clone()])?,
+            }),
+        ])?)])?,
+    }))
+}
+
+/// A successful single-operation result. `transaction_hash` is zeroed: it's not a real
+/// transaction hash and nothing here checks it (see docs/wallet-backend-validation.md for
+/// a consumer that does).
+fn single_op_success(op_result: OperationResultTr) -> Result<TransactionResultPair> {
+    Ok(TransactionResultPair {
+        transaction_hash: zero_hash(),
+        result: TransactionResult {
+            fee_charged: 100,
+            result: TransactionResultResult::TxSuccess(VecM::try_from(vec![
+                OperationResult::OpInner(op_result),
+            ])?),
+            ext: TransactionResultExt::V0,
+        },
+    })
+}
+
+fn header_entry(ledger_seq: u32) -> Result<LedgerHeaderHistoryEntry> {
+    let header = minimal_ledger_header(ledger_seq, zero_hash())?;
+    let header_hash = Hash(sha256_32(&header.to_xdr(Limits::none())?));
+    Ok(LedgerHeaderHistoryEntry {
+        hash: header_hash,
+        header,
+        ext: LedgerHeaderHistoryEntryExt::V0,
+    })
+}
+
 /// Wraps `tx` as the sole transaction in a minimal, structurally valid synthetic ledger,
 /// with `entry_changes` as the single operation's recorded ledger-entry changes (what a
 /// correctly-implemented `stellar-core` would have produced).
@@ -63,18 +105,6 @@ fn minimal_ledger(
     entry_changes: Vec<LedgerEntryChange>,
     op_result: OperationResultTr,
 ) -> Result<LedgerCloseMeta> {
-    let tx_hash = zero_hash(); // not a real transaction hash; nothing here checks it
-
-    let tx_set = GeneralizedTransactionSet::V1(TransactionSetV1 {
-        previous_ledger_hash: zero_hash(),
-        phases: VecM::try_from(vec![TransactionPhase::V0(VecM::try_from(vec![
-            TxSetComponent::TxsetCompTxsMaybeDiscountedFee(TxSetComponentTxsMaybeDiscountedFee {
-                base_fee: None,
-                txs: VecM::try_from(vec![tx.clone()])?,
-            }),
-        ])?)])?,
-    });
-
     let op_meta = OperationMeta {
         changes: LedgerEntryChanges(VecM::try_from(entry_changes)?),
     };
@@ -86,35 +116,16 @@ fn minimal_ledger(
         soroban_meta: None,
     });
 
-    let result_pair = TransactionResultPair {
-        transaction_hash: tx_hash,
-        result: TransactionResult {
-            fee_charged: 100,
-            result: TransactionResultResult::TxSuccess(VecM::try_from(vec![
-                OperationResult::OpInner(op_result),
-            ])?),
-            ext: TransactionResultExt::V0,
-        },
-    };
-
     let tx_processing = vec![TransactionResultMeta {
-        result: result_pair,
+        result: single_op_success(op_result)?,
         fee_processing: LedgerEntryChanges(VecM::default()),
         tx_apply_processing: tx_meta,
     }];
 
-    let header = minimal_ledger_header(ledger_seq, zero_hash())?;
-    let header_bytes = header.to_xdr(Limits::none())?;
-    let header_hash = Hash(sha256_32(&header_bytes));
-
     Ok(LedgerCloseMeta::V1(LedgerCloseMetaV1 {
         ext: LedgerCloseMetaExt::V0,
-        ledger_header: LedgerHeaderHistoryEntry {
-            hash: header_hash,
-            header,
-            ext: LedgerHeaderHistoryEntryExt::V0,
-        },
-        tx_set,
+        ledger_header: header_entry(ledger_seq)?,
+        tx_set: single_tx_set(tx)?,
         tx_processing: VecM::try_from(tx_processing)?,
         upgrades_processing: VecM::default(),
         scp_info: VecM::default(),
@@ -350,6 +361,222 @@ fn cap73_sac_trust_ledger() -> Result<(ReplayEntry, Vec<u8>)> {
     Ok((entry, bytes))
 }
 
+/// The network the synthetic ledgers' SAC addresses are derived for. Nothing else in a
+/// replay ledger depends on the network.
+pub const NETWORK_PASSPHRASE: &str = "Test SDF Network ; September 2015";
+
+/// The Stellar Asset Contract address of `asset`. CAP-0067 publishes classic asset events
+/// under this address whether or not the contract has been deployed.
+pub fn sac_contract_id(asset: &Asset) -> Result<ContractId> {
+    let preimage = HashIdPreimage::ContractId(HashIdPreimageContractId {
+        network_id: Hash(sha256_32(NETWORK_PASSPHRASE.as_bytes())),
+        contract_id_preimage: ContractIdPreimage::Asset(asset.clone()),
+    });
+    Ok(ContractId(Hash(sha256_32(
+        &preimage.to_xdr(Limits::none())?,
+    ))))
+}
+
+fn i128_val(n: i64) -> ScVal {
+    ScVal::I128(Int128Parts {
+        hi: if n < 0 { -1 } else { 0 },
+        lo: n as u64,
+    })
+}
+
+fn contract_event(contract: ContractId, topics: Vec<ScVal>, data: ScVal) -> Result<ContractEvent> {
+    Ok(ContractEvent {
+        ext: ExtensionPoint::V0,
+        contract_id: Some(contract),
+        type_: ContractEventType::Contract,
+        body: ContractEventBody::V0(ContractEventV0 {
+            topics: VecM::try_from(topics)?,
+            data,
+        }),
+    })
+}
+
+/// The protocol 23+ shape: `LedgerCloseMetaV2` (CAP-0063) carrying `TransactionMetaV4`
+/// (CAP-0067), with `op_meta` as the single operation's changes and events and
+/// `tx_events` as the transaction-level events.
+fn minimal_ledger_v2(
+    ledger_seq: u32,
+    tx: &TransactionEnvelope,
+    op_meta: OperationMetaV2,
+    tx_events: Vec<TransactionEvent>,
+    op_result: OperationResultTr,
+) -> Result<LedgerCloseMeta> {
+    let tx_meta = TransactionMeta::V4(TransactionMetaV4 {
+        ext: ExtensionPoint::V0,
+        tx_changes_before: LedgerEntryChanges(VecM::default()),
+        operations: VecM::try_from(vec![op_meta])?,
+        tx_changes_after: LedgerEntryChanges(VecM::default()),
+        soroban_meta: None,
+        events: VecM::try_from(tx_events)?,
+        diagnostic_events: VecM::default(),
+    });
+    let tx_processing = vec![TransactionResultMetaV1 {
+        ext: ExtensionPoint::V0,
+        result: single_op_success(op_result)?,
+        fee_processing: LedgerEntryChanges(VecM::default()),
+        tx_apply_processing: tx_meta,
+        post_tx_apply_fee_processing: LedgerEntryChanges(VecM::default()),
+    }];
+    Ok(LedgerCloseMeta::V2(LedgerCloseMetaV2 {
+        ext: LedgerCloseMetaExt::V0,
+        ledger_header: header_entry(ledger_seq)?,
+        tx_set: single_tx_set(tx)?,
+        tx_processing: VecM::try_from(tx_processing)?,
+        upgrades_processing: VecM::default(),
+        scp_info: VecM::default(),
+        total_byte_size_of_live_soroban_state: 0,
+        evicted_keys: VecM::default(),
+    }))
+}
+
+fn trustline_entry(
+    account: &AccountId,
+    asset: &TrustLineAsset,
+    balance: i64,
+    seq: u32,
+) -> LedgerEntry {
+    LedgerEntry {
+        last_modified_ledger_seq: seq,
+        data: LedgerEntryData::Trustline(TrustLineEntry {
+            account_id: account.clone(),
+            asset: asset.clone(),
+            balance,
+            limit: i64::MAX,
+            flags: 1, // AUTHORIZED_FLAG
+            ext: TrustLineEntryExt::V0,
+        }),
+        ext: LedgerEntryExt::V0,
+    }
+}
+
+/// A wholly synthetic protocol 23+ ledger: a classic `Payment` of 2.5 USD between two
+/// accounts, neither of them the issuer. Its operation meta carries the CAP-0067 `transfer`
+/// event published under the USD Stellar Asset Contract's address. The transaction has no
+/// Soroban operation and no `sorobanMeta`, which is what CAP-0067's own rationale says
+/// `TransactionMetaV3` assumed every event-carrying transaction would have.
+fn cap67_classic_payment_transfer_event_ledger() -> Result<(ReplayEntry, Vec<u8>)> {
+    const LEDGER: u32 = 4;
+    const AMOUNT: i64 = 25_000_000;
+    let sender_key = synthetic_key(0x44, 0x44);
+    let sender = synthetic_account_id(sender_key.clone());
+    let receiver_key = synthetic_key(0x55, 0x55);
+    let receiver = synthetic_account_id(receiver_key.clone());
+    let issuer = synthetic_account_id(synthetic_key(0x66, 0x66));
+    let usd = AlphaNum4 {
+        asset_code: AssetCode4(*b"USD\0"),
+        issuer: issuer.clone(),
+    };
+    let asset_str = format!("USD:{}", encode_account_id(&issuer)?);
+
+    let op = Operation {
+        source_account: None,
+        body: OperationBody::Payment(PaymentOp {
+            destination: MuxedAccount::Ed25519(receiver_key),
+            asset: Asset::CreditAlphanum4(usd.clone()),
+            amount: AMOUNT,
+        }),
+    };
+    let tx = TransactionEnvelope::Tx(TransactionV1Envelope {
+        tx: Transaction {
+            source_account: MuxedAccount::Ed25519(sender_key),
+            fee: 100,
+            seq_num: SequenceNumber(1),
+            cond: Preconditions::None,
+            memo: Memo::None, // with a memo, CAP-0067 turns `data` into a map; kept plain here
+            operations: VecM::try_from(vec![op])?,
+            ext: TransactionExt::V0,
+        },
+        signatures: VecM::default(),
+    });
+
+    let tl_asset = TrustLineAsset::CreditAlphanum4(usd.clone());
+    let changes = vec![
+        LedgerEntryChange::State(trustline_entry(&sender, &tl_asset, 100_000_000, 1)),
+        LedgerEntryChange::Updated(trustline_entry(
+            &sender,
+            &tl_asset,
+            100_000_000 - AMOUNT,
+            LEDGER,
+        )),
+        LedgerEntryChange::State(trustline_entry(&receiver, &tl_asset, 0, 1)),
+        LedgerEntryChange::Updated(trustline_entry(&receiver, &tl_asset, AMOUNT, LEDGER)),
+    ];
+    let transfer = contract_event(
+        sac_contract_id(&Asset::CreditAlphanum4(usd))?,
+        vec![
+            ScVal::Symbol(ScSymbol("transfer".parse()?)),
+            ScVal::Address(ScAddress::Account(sender.clone())),
+            ScVal::Address(ScAddress::Account(receiver.clone())),
+            ScVal::String(ScString(StringM::try_from(asset_str.as_str())?)),
+        ],
+        i128_val(AMOUNT),
+    )?;
+    // CAP-0067: "Initial fee charged is always emitted with TRANSACTION_EVENT_STAGE_BEFORE_ALL_TXS".
+    let fee = TransactionEvent {
+        stage: TransactionEventStage::BeforeAllTxs,
+        event: contract_event(
+            sac_contract_id(&Asset::Native)?,
+            vec![
+                ScVal::Symbol(ScSymbol("fee".parse()?)),
+                ScVal::Address(ScAddress::Account(sender.clone())),
+            ],
+            i128_val(100),
+        )?,
+    };
+
+    let ledger = minimal_ledger_v2(
+        LEDGER,
+        &tx,
+        OperationMetaV2 {
+            ext: ExtensionPoint::V0,
+            changes: LedgerEntryChanges(VecM::try_from(changes)?),
+            events: VecM::try_from(vec![transfer])?,
+        },
+        vec![fee],
+        OperationResultTr::Payment(PaymentResult::Success),
+    )?;
+    let bytes = ledger.to_xdr(Limits::none())?;
+
+    let entry = ReplayEntry {
+        id: "cap67-classic-payment-transfer-event-ledger".to_string(),
+        title: "A classic Payment whose transfer is reported as a CAP-0067 contract event, \
+                in a transaction with no Soroban meta"
+            .to_string(),
+        cap: Some("CAP-0067".to_string()),
+        file: "entries/cap67-classic-payment-transfer-event-ledger.xdr".to_string(),
+        sha256: sha256_hex(&bytes),
+        source: Source {
+            kind: SourceKind::Synthetic,
+            detail: format!(
+                "Everything here is constructed, in the protocol 23+ meta shape: \
+                 LedgerCloseMetaV2 (CAP-0063) with TransactionMetaV4 (CAP-0067). One classic \
+                 Payment of {AMOUNT} stroops of USD, neither party the issuer and no memo, so \
+                 the event data is a plain i128. The transfer event's contract is the USD \
+                 Stellar Asset Contract address derived for \"{NETWORK_PASSPHRASE}\", and the \
+                 fee event's is the native one. fee_processing is left empty even though the \
+                 fee event is present, the same simplification as the other replay entries. \
+                 No public sighting: CAP-0067's own design rationale states the assumption \
+                 this tests (\"TransactionMetaV3 assumed events would only be emitted for \
+                 Soroban\")."
+            ),
+        },
+        sightings: vec![],
+        observations: vec![Observation::AssetTransferred {
+            from: encode_account_id(&sender)?,
+            to: encode_account_id(&receiver)?,
+            asset: asset_str,
+            amount: AMOUNT.to_string(),
+        }],
+    };
+
+    Ok((entry, bytes))
+}
+
 fn encode_account_id(id: &AccountId) -> Result<String> {
     let PublicKey::PublicKeyTypeEd25519(Uint256(bytes)) = &id.0;
     Ok(stellar_strkey::ed25519::PublicKey(*bytes)
@@ -361,5 +588,6 @@ pub fn generate_replay_entries() -> Result<Vec<(ReplayEntry, Vec<u8>)>> {
     Ok(vec![
         captured_signed_payload_signer_ledger()?,
         cap73_sac_trust_ledger()?,
+        cap67_classic_payment_transfer_event_ledger()?,
     ])
 }

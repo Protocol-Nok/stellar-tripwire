@@ -5,6 +5,20 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Replay entry `cap67-classic-payment-transfer-event-ledger` (CAP-0067) and a new
+  observation kind, `asset_transferred`. It is the first entry in the protocol-23 shape: a
+  CAP-0063 `LedgerCloseMetaV2` carrying `TransactionMetaV4`. A classic `Payment` of 2.5
+  USD carries the SAC `transfer` event on its `OperationMetaV2.events`, with a `fee`
+  transaction event and no Soroban meta. The emitting contract IDs are the real testnet
+  SAC IDs (recomputed in a test, and matching `stellar contract id asset`). The existing
+  two replay entries are byte-identical after the shared ledger-building helpers were
+  factored out.
+- `broken-indexer.mjs` has a third bug: it reads contract events only from transactions
+  with Soroban meta, the assumption CAP-0067's rationale names. This drops the new entry.
+  `scripts/prove-detection-replay.sh` now requires all three drops.
+- `docs/replay-protocol.md` documents the three observation kinds and their field forms,
+  and notes that entries mix `LedgerCloseMeta` versions. Closes #24.
+
 - Corpus entry `soroban-auth-nested-address-credentials` (CAP-0046-11), the first entry to
   populate a `SorobanAuthorizationEntry`. It uses address credentials with a nonce of
   `i64::MIN` and the standard account signature shape (a vec of `{public_key, signature}`
@@ -28,6 +42,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   valid for the single-transaction ledgers this corpus has today — see the doc for the
   full mechanism and two schema judgment calls (signer-key storability, SAC asset
   identity).
+
+### Fixed
+- `good-indexer.mjs` read only `LedgerCloseMeta::V1` and `TransactionMeta::V3`. It
+  skipped any protocol-23 ledger without an error, which the new entry surfaced as a
+  drop. It now reads LCM V0/V1/V2 and meta V0–V4, and takes contract events from
+  `sorobanMeta` (V3) or each operation's meta (V4).
+- README's per-CAP count was stale after the CAP-0046-11 entry; it now reads 7 covered,
+  17 verified gaps.
 
 ## [0.1.6]
 

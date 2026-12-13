@@ -9,7 +9,7 @@
 
 Every application that reads the ledger decodes XDR, and rare shapes keep breaking those readers because nobody tested them. A fix lands in one SDK and never reaches the others. Tripwire turns each of those bugs into a regression test that every implementation can run.
 
-> Status: early. Four adapters (JavaScript, Go, Java, Python), six corpus entries (one captured from a real ledger, five synthetic), six check kinds, an indexer replay harness with two entries and two reference indexers, and all three planned linter rules. See [Roadmap](ROADMAP.md).
+> Status: early. Four adapters (JavaScript, Go, Java, Python), six corpus entries (one captured from a real ledger, five synthetic), six check kinds, an indexer replay harness with three entries and two reference indexers, and all three planned linter rules. See [Roadmap](ROADMAP.md).
 
 ## What it already catches
 
@@ -74,13 +74,14 @@ the official `stellar-xdr` types, and `tripwire replay run` compares what an
 indexer adapter reports it observed against what the manifest expects
 (`pass`/`dropped`/`missing`) — see [the replay protocol](docs/replay-protocol.md).
 
-Two entries so far, each tied to a distinct real `wallet-backend` sighting, so the
-harness exercises two different ways an indexer can get a ledger wrong:
+Three entries so far, each exercising a different way an indexer can get a ledger
+wrong. The first two are tied to real `wallet-backend` sightings:
 
 | Entry | Sighting | What a correct indexer must report |
 |---|---|---|
 | `captured-signed-payload-signer-ledger` | [wallet-backend#716](https://github.com/stellar/wallet-backend/issues/716) | A CAP-40 signed-payload signer added to an account, full strkey, not truncated to 32 bytes |
 | `cap73-sac-trust-ledger` | [wallet-backend#731](https://github.com/stellar/wallet-backend/issues/731) | A trustline created by a Soroban `InvokeHostFunction` call (CAP-0073 SAC `trust()`) — not a `ChangeTrust` operation, so an indexer that dispatches on envelope operation type to decide what to look for misses it entirely |
+| `cap67-classic-payment-transfer-event-ledger` | none (CAP-0067's own rationale) | A classic `Payment` of 2.5 USD, reported as `asset_transferred` from the SAC `transfer` event that protocol 23 puts on the operation's meta. The transaction has no Soroban meta, so an indexer that reads events only from Soroban transactions misses it |
 
 The first entry doesn't invent a transaction: it wraps the exact same real
 testnet transaction `captured-testnet-signed-payload-signer` carries (same
@@ -93,17 +94,29 @@ official `stellar xdr decode` CLI as exactly what it claims: an
 entry, with no `change_trust` operation anywhere in the transaction — a test
 asserts that too, not just that the expected observation exists.
 
+The third is also synthetic, and it is the only entry in the protocol-23 shape:
+a CAP-0063 `LedgerCloseMetaV2` carrying CAP-0067 `TransactionMetaV4`. Its transfer
+event is emitted by the real SAC contract ID for the asset on testnet (a test
+recomputes it, and `stellar contract id asset` gives the same value). It also
+carries a `fee` transaction event. Adding it turned up a real gap here:
+the original `good-indexer.mjs` read only `LedgerCloseMeta::V1` and
+`TransactionMeta::V3`, so it skipped this ledger without an error and the harness
+reported a drop. It now reads every meta version.
+
 [`replay/reference-js/`](replay/reference-js) ships two reference indexers
 proving the harness catches a real mistake, not just that it can print a
-report: `good-indexer.mjs` derives both facts from the ledger meta's entry
-changes alone, never the envelope's operation type, and reports both
-correctly; `broken-indexer.mjs` reproduces both bugs at once — it truncates
-the CAP-40 signer to 32 bytes exactly as #716 described, and only looks for
-a trustline change under a `ChangeTrust` operation's own code path, exactly
-as #731 described, so it misses the one created via `InvokeHostFunction`.
+report: `good-indexer.mjs` derives the signer and trustline facts from the
+ledger meta's entry changes alone, never the envelope's operation type, and
+takes transfer events from wherever the meta version puts them. It reports all
+three correctly. `broken-indexer.mjs` reproduces three bugs at once. It
+truncates the CAP-40 signer to 32 bytes exactly as #716 described. It only
+looks for a trustline change under a `ChangeTrust` operation's own code path,
+exactly as #731 described, so it misses the one created via
+`InvokeHostFunction`. And it reads contract events only from transactions
+with Soroban meta, so it misses the classic payment's transfer.
 `scripts/prove-detection-replay.sh` runs both in CI (`detection-replay`) and
-requires the correct one to pass clean and the broken one to be caught —
-both of its dropped observations, not just one.
+requires the correct one to pass clean and the broken one to be caught on
+all three dropped observations, not just one.
 
 ## Linter
 
@@ -139,8 +152,8 @@ The hardening guide tells indexer authors to check "what changed" against
 every operation type any CAP allows to produce it — so
 [`docs/cap-coverage.md`](docs/cap-coverage.md) holds this project to the
 same standard, against itself. It's a real audit, fetched from the live
-`stellar/stellar-protocol` CAP index rather than worked from memory: 5 CAPs
-have real corpus/replay coverage, 18 more are verified, read-in-depth gaps
+`stellar/stellar-protocol` CAP index rather than worked from memory: 7 CAPs
+have real corpus/replay coverage, 17 more are verified, read-in-depth gaps
 (several already touching this project's own code — `evicted_keys` and
 `SorobanAuthorizationEntry` are fields `tripwire-replay` already sets,
 always empty), and the rest are scoped out with a stated reason or flagged
