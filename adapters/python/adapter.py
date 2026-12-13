@@ -21,6 +21,7 @@ DECODERS = {
     "ScVal": stellar_xdr.SCVal,
     "TransactionEnvelope": stellar_xdr.TransactionEnvelope,
     "ChangeTrustAsset": stellar_xdr.ChangeTrustAsset,
+    "SorobanAuthorizationEntry": stellar_xdr.SorobanAuthorizationEntry,
 }
 
 

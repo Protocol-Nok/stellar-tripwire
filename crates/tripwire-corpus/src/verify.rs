@@ -4,7 +4,10 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result};
-use stellar_xdr::{ChangeTrustAsset, Limits, ReadXdr, ScVal, TransactionEnvelope, WriteXdr};
+use stellar_xdr::{
+    ChangeTrustAsset, Limits, ReadXdr, ScVal, SorobanAuthorizationEntry, TransactionEnvelope,
+    WriteXdr,
+};
 
 use crate::{Manifest, SCHEMA_VERSION, generate_entries, sha256_hex};
 
@@ -50,6 +53,9 @@ fn reencode(xdr_type: &str, bytes: &[u8]) -> Result<Vec<u8>> {
             TransactionEnvelope::from_xdr(bytes, limits.clone())?.to_xdr(limits)?
         }
         "ChangeTrustAsset" => ChangeTrustAsset::from_xdr(bytes, limits.clone())?.to_xdr(limits)?,
+        "SorobanAuthorizationEntry" => {
+            SorobanAuthorizationEntry::from_xdr(bytes, limits.clone())?.to_xdr(limits)?
+        }
         other => anyhow::bail!("unsupported xdr_type {other:?}"),
     })
 }

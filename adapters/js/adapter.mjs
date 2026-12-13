@@ -30,6 +30,7 @@ const TYPES = {
   ScVal: xdr.ScVal,
   TransactionEnvelope: xdr.TransactionEnvelope,
   ChangeTrustAsset: xdr.ChangeTrustAsset,
+  SorobanAuthorizationEntry: xdr.SorobanAuthorizationEntry,
 };
 
 const pass = (detail = '') => ({ status: 'pass', detail });

@@ -20,6 +20,7 @@ import org.stellar.sdk.scval.Scv;
 import org.stellar.sdk.xdr.ChangeTrustAsset;
 import org.stellar.sdk.xdr.Operation;
 import org.stellar.sdk.xdr.SCVal;
+import org.stellar.sdk.xdr.SorobanAuthorizationEntry;
 import org.stellar.sdk.xdr.TransactionEnvelope;
 import org.stellar.sdk.xdr.XdrElement;
 
@@ -132,6 +133,7 @@ public final class Adapter {
       case "ScVal" -> SCVal.fromXdrByteArray(raw);
       case "TransactionEnvelope" -> TransactionEnvelope.fromXdrByteArray(raw);
       case "ChangeTrustAsset" -> ChangeTrustAsset.fromXdrByteArray(raw);
+      case "SorobanAuthorizationEntry" -> SorobanAuthorizationEntry.fromXdrByteArray(raw);
       default -> throw new IllegalArgumentException("unknown xdr_type " + xdrType);
     };
   }

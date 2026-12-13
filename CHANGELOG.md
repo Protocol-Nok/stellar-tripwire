@@ -5,6 +5,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Corpus entry `soroban-auth-nested-address-credentials` (CAP-0046-11), the first entry to
+  populate a `SorobanAuthorizationEntry`. It uses address credentials with a nonce of
+  `i64::MIN` and the standard account signature shape (a vec of `{public_key, signature}`
+  maps). The tree is `vault.deposit -> [token_a.transfer, strategy.invest ->
+  token_b.transfer]`. Checked with `roundtrip` only. `SorobanAuthorizationEntry` is now a
+  recognized `xdr_type` in the verifier and in all four adapters, and passes on each one's
+  current SDK and on JS 17.2.0. Cross-checked with `stellar xdr decode`. The replay
+  entry's own `auth` list is unchanged, so the bytes behind
+  `docs/wallet-backend-validation.md`'s runs stay the same. Closes #22.
 - `docs/wallet-backend-validation.md`: the replay corpus's two observations run against a
   real target indexer's actual, unmodified ingestion code for the first time — SDF's
   [`stellar/wallet-backend`](https://github.com/stellar/wallet-backend), the repo both

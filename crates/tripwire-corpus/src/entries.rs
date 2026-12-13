@@ -6,12 +6,14 @@
 
 use anyhow::Result;
 use stellar_xdr::{
-    AccountId, AlphaNum4, Asset, AssetCode4, BytesM, ChangeTrustAsset, Limits,
-    LiquidityPoolConstantProductParameters, LiquidityPoolParameters, Memo, MuxedAccount,
-    MuxedAccountMed25519, Operation, OperationBody, PaymentOp, Preconditions, PublicKey, ScMap,
-    ScMapEntry, ScSymbol, ScVal, SequenceNumber, SetOptionsOp, Signer, SignerKey,
-    SignerKeyEd25519SignedPayload, StringM, Transaction, TransactionEnvelope, TransactionExt,
-    TransactionV1Envelope, Uint256, VecM, WriteXdr,
+    AccountId, AlphaNum4, Asset, AssetCode4, BytesM, ChangeTrustAsset, ContractId, Hash,
+    Int128Parts, InvokeContractArgs, Limits, LiquidityPoolConstantProductParameters,
+    LiquidityPoolParameters, Memo, MuxedAccount, MuxedAccountMed25519, Operation, OperationBody,
+    PaymentOp, Preconditions, PublicKey, ScAddress, ScBytes, ScMap, ScMapEntry, ScSymbol, ScVal,
+    ScVec, SequenceNumber, SetOptionsOp, Signer, SignerKey, SignerKeyEd25519SignedPayload,
+    SorobanAddressCredentials, SorobanAuthorizationEntry, SorobanAuthorizedFunction,
+    SorobanAuthorizedInvocation, SorobanCredentials, StringM, Transaction, TransactionEnvelope,
+    TransactionExt, TransactionV1Envelope, Uint256, VecM, WriteXdr,
 };
 
 use crate::{Check, Entry, Source, SourceKind, sha256_hex};
@@ -299,6 +301,107 @@ fn captured_signed_payload_signer() -> Result<Built> {
     ))
 }
 
+fn contract(first: u8) -> ScAddress {
+    ScAddress::Contract(ContractId(Hash(key(first, 0x55).0)))
+}
+
+fn sym(s: &str) -> Result<ScSymbol> {
+    Ok(ScSymbol(StringM::try_from(s)?))
+}
+
+fn invocation(
+    contract_address: ScAddress,
+    function: &str,
+    args: Vec<ScVal>,
+    sub_invocations: Vec<SorobanAuthorizedInvocation>,
+) -> Result<SorobanAuthorizedInvocation> {
+    Ok(SorobanAuthorizedInvocation {
+        function: SorobanAuthorizedFunction::ContractFn(InvokeContractArgs {
+            contract_address,
+            function_name: sym(function)?,
+            args: VecM::try_from(args)?,
+        }),
+        sub_invocations: VecM::try_from(sub_invocations)?,
+    })
+}
+
+/// A populated Soroban authorization entry: address credentials with a negative nonce and
+/// a three-level invocation tree with two siblings at the second level.
+fn soroban_auth_entry() -> Result<Built> {
+    let user = ScAddress::Account(account_id(key(0x09, 0x66)));
+    let (vault, strategy, token_a, token_b) = (
+        contract(0x0A),
+        contract(0x0B),
+        contract(0x0C),
+        contract(0x0D),
+    );
+    let amount = ScVal::I128(Int128Parts {
+        hi: 0,
+        lo: 10_000_000,
+    });
+    let transfer = |token: ScAddress, to: ScAddress| {
+        invocation(
+            token,
+            "transfer",
+            vec![
+                ScVal::Address(user.clone()),
+                ScVal::Address(to),
+                amount.clone(),
+            ],
+            vec![],
+        )
+    };
+    let root = invocation(
+        vault.clone(),
+        "deposit",
+        vec![ScVal::Address(user.clone()), amount.clone()],
+        vec![
+            transfer(token_a, vault.clone())?,
+            invocation(
+                strategy.clone(),
+                "invest",
+                vec![ScVal::Address(user.clone()), amount.clone()],
+                vec![transfer(token_b, strategy)?],
+            )?,
+        ],
+    )?;
+    // The shape a Stellar account's signature takes: a vec of {public_key, signature} maps,
+    // keys in sorted order as the host requires.
+    let signature = ScVal::Vec(Some(ScVec(VecM::try_from(vec![ScVal::Map(Some(ScMap(
+        VecM::try_from(vec![
+            ScMapEntry {
+                key: ScVal::Symbol(sym("public_key")?),
+                val: ScVal::Bytes(ScBytes(BytesM::try_from(key(0x09, 0x66).0.to_vec())?)),
+            },
+            ScMapEntry {
+                key: ScVal::Symbol(sym("signature")?),
+                val: ScVal::Bytes(ScBytes(BytesM::try_from(vec![0x77; 64])?)),
+            },
+        ])?,
+    )))])?)));
+    let entry = SorobanAuthorizationEntry {
+        credentials: SorobanCredentials::Address(SorobanAddressCredentials {
+            address: user,
+            nonce: i64::MIN,
+            signature_expiration_ledger: 3_000_000,
+            signature,
+        }),
+        root_invocation: root,
+    };
+    Ok(built(
+        "soroban-auth-nested-address-credentials",
+        "Soroban authorization entry: address credentials, nonce i64::MIN, three-level invocation tree",
+        Some("CAP-0046-11"),
+        "SorobanAuthorizationEntry",
+        to_bytes(&entry)?,
+        "any int64 is a valid nonce (the network only requires it unused), so a negative one is \
+         legal; the tree is vault.deposit -> [token_a.transfer, strategy.invest -> token_b.transfer], \
+         recursion two levels below the root",
+        &[],
+        vec![Check::Roundtrip],
+    ))
+}
+
 /// All entries with their raw bytes, in a stable order.
 pub fn generate_entries() -> Result<Vec<(Entry, Vec<u8>)>> {
     let all = vec![
@@ -307,6 +410,7 @@ pub fn generate_entries() -> Result<Vec<(Entry, Vec<u8>)>> {
         pool_issuer_order()?,
         signed_payload_signer()?,
         captured_signed_payload_signer()?,
+        soroban_auth_entry()?,
     ];
     Ok(all.into_iter().map(|b| (b.entry, b.bytes)).collect())
 }
