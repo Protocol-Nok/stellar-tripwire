@@ -112,7 +112,10 @@ and embedded unchanged (see the entry's `source.detail` for the exact object and
 sha256). Only the ledger header and one-transaction tx set around them are synthetic.
 A test recomputes the pubnet hash from the envelope and checks it against #677. It also
 checks that the sponsor's `numSponsoring` drops from 14 to 12 in the operation meta, and
-that the sponsor's key appears nowhere in the envelope.
+that the sponsor's key appears nowhere in the envelope. Run through wallet-backend's own
+`ProcessLedger` pipeline, current `main` drops the sponsor, and changing only the function
+#677 names makes it pass (see
+[docs/wallet-backend-validation.md](docs/wallet-backend-validation.md), runs 4 and 5).
 
 [`replay/reference-js/`](replay/reference-js) ships two reference indexers
 proving the harness catches a real mistake, not just that it can print a
