@@ -5,10 +5,12 @@ The first two replay entries in this project each claim to reproduce a real inde
 wallet-backend's source and reasoning about what it would do; it had never been checked
 against wallet-backend's actual ingestion code. This records that check.
 
-Scope: these runs used the two-entry corpus. The third entry,
-`cap67-classic-payment-transfer-event-ledger`, was added later. It is a protocol-23
-`LedgerCloseMetaV2` / `TransactionMetaV4` ledger and has no wallet-backend sighting, and
-this adapter doesn't emit `asset_transferred` yet, so it hasn't been run here.
+Scope: these runs used the two-entry corpus. Two entries were added later and haven't
+been run here. `cap67-classic-payment-transfer-event-ledger` has no wallet-backend
+sighting, and this adapter doesn't emit `asset_transferred`.
+`captured-pubnet-claimed-sponsored-balance-ledger` reproduces wallet-backend#677, which
+is still open, but this adapter drives the operation processors and not the participant
+collection that bug is in, so it doesn't emit `transaction_participant` yet.
 
 ## Setup
 

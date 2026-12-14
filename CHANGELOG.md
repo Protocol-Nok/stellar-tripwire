@@ -5,6 +5,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Replay entry `captured-pubnet-claimed-sponsored-balance-ledger`
+  (wallet-backend#677, CAP-0033) and a new observation kind, `transaction_participant`.
+  It wraps a real pubnet transaction, `74484df6…` in ledger 59280000, which claims a
+  sponsored claimable balance. The claim releases the sponsor's reserve, so the operation
+  meta updates the sponsor's account, though the envelope never names it. The envelope and
+  the whole `TransactionResultMetaV1` were read from the AWS public blockchain data lake.
+  They are stored unchanged under `crates/tripwire-replay/captured/` per ADR 0003, and only
+  the ledger header and tx set are synthetic. Expected participants are derived from the
+  decoded meta. A test pins the hash, sponsor and `numSponsoring` change to the values
+  published on #677.
+- `good-indexer.mjs` reports every account an operation of a successful transaction
+  changes as a participant. `broken-indexer.mjs` gains a fourth bug, #677's V0-only meta
+  read, and `scripts/prove-detection-replay.sh` requires the sponsor's drop.
+- `docs/cap-coverage.md`: CAP-0033 is partly covered (a sponsorship ending). The gap rows
+  for the rest of CAP-0033 and for CAP-0023 are narrowed to what is still missing.
 - Replay entry `cap67-classic-payment-transfer-event-ledger` (CAP-0067) and a new
   observation kind, `asset_transferred`. It is the first entry in the protocol-23 shape: a
   CAP-0063 `LedgerCloseMetaV2` carrying `TransactionMetaV4`. A classic `Payment` of 2.5
