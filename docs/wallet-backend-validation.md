@@ -5,12 +5,11 @@ The first two replay entries in this project each claim to reproduce a real inde
 wallet-backend's source and reasoning about what it would do; it had never been checked
 against wallet-backend's actual ingestion code. This records that check.
 
-Scope: these runs used the two-entry corpus. Two entries were added later and haven't
-been run here. `cap67-classic-payment-transfer-event-ledger` has no wallet-backend
-sighting, and this adapter doesn't emit `asset_transferred`.
-`captured-pubnet-claimed-sponsored-balance-ledger` reproduces wallet-backend#677, which
-is still open, but this adapter drives the operation processors and not the participant
-collection that bug is in, so it doesn't emit `transaction_participant` yet.
+Runs 1–3 below used the two-entry corpus. Runs 4 and 5 use the four-entry corpus and
+check a third bug, wallet-backend#677, which is still open: it is a drop on today's
+`main`. The adapter doesn't map anything to `asset_transferred`, so
+`cap67-classic-payment-transfer-event-ledger` (no wallet-backend sighting) drops in both
+of those runs for that reason alone. Treat that row as unsupported, not as a finding.
 
 ## Setup
 
@@ -166,6 +165,77 @@ Fork branch: [`pre-731-fix`](https://github.com/AyRenal/wallet-backend/tree/pre-
 Exactly as predicted: the signer fix (already landed) passes; the trustline fix (not yet
 landed at this commit) drops.
 
+### 4. Current `main` (`b6676f8f`) — #677 reproduces through the real ledger pipeline
+
+wallet-backend#677: `participantsForMeta` reads `meta.Operations`, the V0 arm of the
+`TransactionMeta` union. That arm is nil for V1–V4 meta, so an account changed only in
+operation meta never becomes a transaction participant.
+
+Fork branch: [`tripwire-adapter-677`](https://github.com/AyRenal/wallet-backend/tree/tripwire-adapter-677)
+(commit `cf40c088`, the adapter on wallet-backend `main` @ `b6676f8f`).
+
+For `transaction_participant`, the adapter doesn't call a single processor. It runs
+wallet-backend's whole pipeline, `indexer.NewIndexer` + `indexer.ProcessLedger`, then
+reports `IndexerBuffer.GetTransactionsParticipants()`, the set wallet-backend writes to
+`transactions_accounts`. That is the same method the reproduction on #677 itself uses.
+`ProcessLedger` matches envelopes to meta by hash, so this path doesn't need the
+positional workaround above. It only works for an entry with a real transaction hash,
+which the pubnet entry has. The manifest records no network, so the adapter tries
+testnet and then pubnet; only the right network's hash matches.
+
+```json
+{
+  "dropped": 2, "missing": 0, "pass": 3,
+  "results": [
+    {"ledger": "captured-signed-payload-signer-ledger", "status": "pass"},
+    {"ledger": "cap73-sac-trust-ledger", "status": "pass"},
+    {"ledger": "cap67-classic-payment-transfer-event-ledger", "status": "dropped"},
+    {"ledger": "captured-pubnet-claimed-sponsored-balance-ledger", "status": "pass",
+     "account_id": "GBRPHZ3YHXW5ADK3PHEC2SJMC4NDTLX6MA2O2I3KYDPCEXGKRAPLWGGR"},
+    {"ledger": "captured-pubnet-claimed-sponsored-balance-ledger", "status": "dropped",
+     "account_id": "GAYUSR2YAYWIDOXHJ37IKUOX2MLCBT4EVLXOU2G2VDB34TCWKSL3WC6H"}
+  ]
+}
+```
+
+(Trimmed: the observations are `transaction_participant`s for transaction `74484df6…`.)
+The claimant is a participant because it is the envelope source. The sponsor, whose
+account the claim's operation meta updates, is not. The cap67 drop is the unsupported
+kind noted above.
+
+### 5. `main` with only `participantsForMeta` changed — isolates #677
+
+Fork branch: [`tripwire-adapter-677-fixed`](https://github.com/AyRenal/wallet-backend/tree/tripwire-adapter-677-fixed)
+(commit `750939a3`). This is run 4's branch plus one commit that changes only
+`participantsForMeta`, so it reads the operations of every meta version. It's a probe to
+isolate the line, not a proposed upstream patch.
+
+```json
+{
+  "dropped": 1, "missing": 0, "pass": 4,
+  "results": [
+    {"ledger": "captured-signed-payload-signer-ledger", "status": "pass"},
+    {"ledger": "cap73-sac-trust-ledger", "status": "pass"},
+    {"ledger": "cap67-classic-payment-transfer-event-ledger", "status": "dropped"},
+    {"ledger": "captured-pubnet-claimed-sponsored-balance-ledger", "status": "pass",
+     "account_id": "GBRPHZ3YHXW5ADK3PHEC2SJMC4NDTLX6MA2O2I3KYDPCEXGKRAPLWGGR"},
+    {"ledger": "captured-pubnet-claimed-sponsored-balance-ledger", "status": "pass",
+     "account_id": "GAYUSR2YAYWIDOXHJ37IKUOX2MLCBT4EVLXOU2G2VDB34TCWKSL3WC6H"}
+  ]
+}
+```
+
+With that one function changed, the sponsor's drop becomes a pass and nothing else
+moves. wallet-backend's own `internal/indexer/processors` tests pass on this branch too.
+
+One thing for whoever fixes #677, from reading the code (not exercised by this corpus):
+`participantsForChanges` returns an error for any change type it doesn't list, and it
+doesn't list `LedgerEntryRestored` (protocol 23). Today that never matters, because the
+meta read returns nothing and fee changes don't contain restored entries. A fix that
+passes operation meta through `participantsForChanges` as it is would make
+`GetTransactionParticipants` return an error for a transaction whose operation meta
+restores an entry.
+
 ## Reproducing
 
 ```
@@ -184,18 +254,26 @@ go build -o tripwire-adapter ./cmd/tripwire-adapter
 git checkout pre-731-fix
 go build -o tripwire-adapter ./cmd/tripwire-adapter
 
+# #677 on main @ b6676f8f, and with only participantsForMeta changed
+git checkout tripwire-adapter-677
+go build -o tripwire-adapter ./cmd/tripwire-adapter
+git checkout tripwire-adapter-677-fixed
+go build -o tripwire-adapter ./cmd/tripwire-adapter
+
 # from stellar-tripwire, against a generated corpus directory:
 ./target/debug/tripwire replay run <corpus-dir> --json -- /path/to/tripwire-adapter
 ```
 
 ## What this confirms, and what it doesn't
 
-This confirms the replay corpus's two observations correspond to real, specific lines in
-wallet-backend's own ingestion code, not just a plausible-sounding story: a clean pass on
+This confirms the replay corpus's wallet-backend observations correspond to real, specific
+lines in wallet-backend's own ingestion code, not just a plausible-sounding story: a clean pass on
 current `main`, and an isolated drop at each bug's own pre-fix parent commit, using
 wallet-backend's actual, unmodified `EffectsProcessor` and `SACEventsProcessor`.
 
-It does not confirm anything about wallet-backend's live ingestion path end-to-end (DB
-writes, batching, the worker pool) — only the processors' in-memory `StateChange` output,
-which is where both #716 and #731 actually originate. It also doesn't generalize past
+For #716 and #731 it does not confirm anything about wallet-backend's live ingestion path
+end-to-end (DB writes, batching, the worker pool), only the processors' in-memory
+`StateChange` output, which is where both bugs originate. #677 goes further: runs 4 and 5
+use the real `ProcessLedger` pipeline and its in-memory buffer, stopping short of the
+database write. It also doesn't generalize past
 single-transaction ledgers, per the Deviation section above.

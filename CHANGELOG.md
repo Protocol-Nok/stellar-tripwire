@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- `docs/wallet-backend-validation.md` runs 4 and 5: wallet-backend#677 checked against
+  wallet-backend's real `indexer.ProcessLedger` pipeline. On `main` @ `b6676f8f` the
+  sponsor in `captured-pubnet-claimed-sponsored-balance-ledger` is missing from the
+  participant set written to `transactions_accounts`. Changing only `participantsForMeta`
+  makes it pass. Fork branches `tripwire-adapter-677` and `tripwire-adapter-677-fixed` on
+  `AyRenal/wallet-backend`; nothing was pushed upstream.
 - Replay entry `captured-pubnet-claimed-sponsored-balance-ledger`
   (wallet-backend#677, CAP-0033) and a new observation kind, `transaction_participant`.
   It wraps a real pubnet transaction, `74484df6…` in ledger 59280000, which claims a
