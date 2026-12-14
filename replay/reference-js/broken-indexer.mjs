@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A deliberately broken reference indexer, reproducing three independent bugs:
+// A deliberately broken reference indexer, reproducing four independent bugs:
 //
 // - wallet-backend#716 (CAP-0040): for a signed-payload signer, it stores/reports only
 //   the 32-byte ed25519 portion in the shape a plain Ed25519 signer needs, silently
@@ -15,11 +15,16 @@
 //   events would only be emitted for Soroban"). Since protocol 23 a classic Payment of a
 //   credit asset emits a SAC `transfer` event on its operation meta with no Soroban meta
 //   at all, so the transfer is silently missed.
+// - wallet-backend#677: it collects transaction participants from the envelope source,
+//   the fee changes, and a meta helper that reads `operations` -- the V0 arm of the
+//   TransactionMeta union, set only on version-0 meta. On V1-V4 meta that arm is absent,
+//   the helper returns nothing, and an account changed only in operation meta (a sponsor
+//   whose reserve a claimed claimable balance releases) is never a participant.
 //
 // It reads LedgerCloseMeta V1 and V2 and TransactionMeta V3 and V4 -- a protocol-23 ledger
 // isn't the bug here, so it must be a DROP and not a whole-ledger miss.
 //
-// All three bugs leave the indexer processing the ledger fine -- it just reports the wrong
+// All four bugs leave the indexer processing the ledger fine -- it just reports the wrong
 // fact, which the replay harness should catch as a DROP, not a crash.
 //
 //   node broken-indexer.mjs <corpus-dir>
@@ -49,7 +54,8 @@ function canonicalAsset(trustLineAsset) {
 
 const emit = (o) => process.stdout.write(JSON.stringify(o) + '\n');
 emit({
-  indexer: 'reference-js-broken-cap40-truncation-cap73-envelope-gating-cap67-soroban-only-events',
+  indexer:
+    'reference-js-broken-cap40-truncation-cap73-envelope-gating-cap67-soroban-only-events-wb677-v0-meta-participants',
   version: '0.1.0',
 });
 
@@ -78,6 +84,22 @@ function assetTransferred(event) {
   };
 }
 
+function accountOfEntry(entry) {
+  return entry?.data?.type === 'account'
+    ? StrKey.encodeEd25519PublicKey(Buffer.from(entry.data.account.accountId.ed25519.value))
+    : null;
+}
+
+// THE BUG (wallet-backend#677): reads the TransactionMeta union's V0 arm, the only arm
+// with a bare `operations` field. Every ledger since meta V1 leaves it unset, so this
+// returns early with nothing -- dead code that reads like working code.
+function participantsForMeta(txApplyProcessing) {
+  if (!txApplyProcessing.operations) return [];
+  return txApplyProcessing.operations.flatMap((op) =>
+    op.changes.map((c) => accountOfEntry(c.created ?? c.updated ?? c.state)).filter(Boolean),
+  );
+}
+
 const manifest = JSON.parse(fs.readFileSync(path.join(corpus, 'manifest.json'), 'utf8'));
 for (const entry of manifest.entries) {
   const bytes = fs.readFileSync(path.join(corpus, entry.file));
@@ -87,9 +109,26 @@ for (const entry of manifest.entries) {
     const ledger = lcm.v1 ?? lcm.v2;
     const envelopeOps = ledger.txSet.v1TxSet.phases[0].v0Components[0].txsMaybeDiscountedFee
       .txs[0].v1.tx.operations;
+    const envelopeSource = StrKey.encodeEd25519PublicKey(
+      Buffer.from(
+        ledger.txSet.v1TxSet.phases[0].v0Components[0].txsMaybeDiscountedFee.txs[0].v1.tx
+          .sourceAccount.ed25519.value,
+      ),
+    );
     for (const trm of ledger.txProcessing) {
       const meta = trm.txApplyProcessing.v3 ?? trm.txApplyProcessing.v4;
       if (!meta) continue;
+      if (trm.result.result.result.type === 'txSuccess') {
+        const participants = new Set([
+          envelopeSource,
+          ...trm.feeProcessing.map((c) => accountOfEntry(c.created ?? c.updated ?? c.state)).filter(Boolean),
+          ...participantsForMeta(trm.txApplyProcessing),
+        ]);
+        const txHash = Buffer.from(trm.result.transactionHash.value).toString('hex');
+        for (const account of participants) {
+          observations.push({ kind: 'transaction_participant', transaction_hash: txHash, account_id: account });
+        }
+      }
       // THE BUG (CAP-0067): events only ever come from a Soroban transaction. A classic
       // Payment's SAC transfer event sits on its V4 operation meta with sorobanMeta
       // absent, so it never reaches the parser below.

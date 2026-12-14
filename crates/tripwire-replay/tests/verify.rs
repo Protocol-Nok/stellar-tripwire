@@ -228,3 +228,112 @@ fn account_strkey(id: &stellar_xdr::AccountId) -> String {
         .to_string()
         .to_string()
 }
+
+#[test]
+fn the_pubnet_entry_embeds_the_real_transaction_and_its_sponsor_is_only_in_the_meta() {
+    use stellar_xdr::{
+        AccountEntryExt, AccountEntryExtensionV1Ext, GeneralizedTransactionSet, Hash,
+        LedgerCloseMeta, LedgerEntryChange, LedgerEntryData, Limits, ReadXdr, TransactionEnvelope,
+        TransactionMeta, TransactionPhase, TransactionSignaturePayload,
+        TransactionSignaturePayloadTaggedTransaction, TxSetComponent, WriteXdr,
+    };
+    // The transaction and sponsor named on wallet-backend#677, typed in from there rather
+    // than read back from the generator.
+    const TX_HASH: &str = "74484df641d3e35247756d30eb833a30af9bfd516f1ce8394bb593b084cd6410";
+    const CLAIMANT: &str = "GBRPHZ3YHXW5ADK3PHEC2SJMC4NDTLX6MA2O2I3KYDPCEXGKRAPLWGGR";
+    const SPONSOR: &str = "GAYUSR2YAYWIDOXHJ37IKUOX2MLCBT4EVLXOU2G2VDB34TCWKSL3WC6H";
+
+    let (entry, bytes) = generate_replay_entries()
+        .unwrap()
+        .into_iter()
+        .find(|(e, _)| e.id == "captured-pubnet-claimed-sponsored-balance-ledger")
+        .unwrap();
+    assert_eq!(
+        entry.sightings,
+        ["https://github.com/stellar/wallet-backend/issues/677"]
+    );
+    assert_eq!(
+        entry.source.kind,
+        tripwire_replay::SourceKind::RealTxSyntheticLedger
+    );
+
+    let LedgerCloseMeta::V2(ledger) = LedgerCloseMeta::from_xdr(&bytes, Limits::none()).unwrap()
+    else {
+        panic!("expected LedgerCloseMetaV2")
+    };
+    assert_eq!(ledger.ledger_header.header.ledger_seq, 59_280_000);
+    assert_eq!(ledger.ledger_header.header.ledger_version, 23);
+
+    // Both captured files are embedded byte for byte.
+    let captured =
+        |name: &str| fs::read(format!("{}/captured/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let GeneralizedTransactionSet::V1(set) = &ledger.tx_set;
+    let TransactionPhase::V0(components) = &set.phases[0] else {
+        panic!("expected a V0 phase")
+    };
+    let TxSetComponent::TxsetCompTxsMaybeDiscountedFee(c) = &components[0];
+    let envelope = &c.txs[0];
+    let envelope_bytes = envelope.to_xdr(Limits::none()).unwrap();
+    assert_eq!(
+        envelope_bytes,
+        captured("pubnet-59280000-74484df6-envelope.xdr")
+    );
+    let trm = &ledger.tx_processing[0];
+    assert_eq!(
+        trm.to_xdr(Limits::none()).unwrap(),
+        captured("pubnet-59280000-74484df6-result-meta.xdr")
+    );
+
+    // The envelope's pubnet hash is the hash #677 names, and the one the result records.
+    let TransactionEnvelope::Tx(v1) = envelope else {
+        panic!("expected a v1 envelope")
+    };
+    let payload = TransactionSignaturePayload {
+        network_id: Hash(sha2_256(b"Public Global Stellar Network ; September 2015")),
+        tagged_transaction: TransactionSignaturePayloadTaggedTransaction::Tx(v1.tx.clone()),
+    };
+    let hash = sha2_256(&payload.to_xdr(Limits::none()).unwrap());
+    assert_eq!(hex::encode(hash), TX_HASH);
+    assert_eq!(trm.result.transaction_hash.0, hash);
+
+    // The sponsor's reserve is released in the claim's operation meta: numSponsoring 14 -> 12.
+    let TransactionMeta::V4(meta) = &trm.tx_apply_processing else {
+        panic!("expected TransactionMetaV4")
+    };
+    let num_sponsoring: Vec<u32> = meta.operations[1]
+        .changes
+        .0
+        .iter()
+        .filter_map(|change| match change {
+            LedgerEntryChange::State(e) | LedgerEntryChange::Updated(e) => match &e.data {
+                LedgerEntryData::Account(a) if account_strkey(&a.account_id) == SPONSOR => {
+                    match &a.ext {
+                        AccountEntryExt::V1(v1) => match &v1.ext {
+                            AccountEntryExtensionV1Ext::V2(v2) => Some(v2.num_sponsoring),
+                            _ => None,
+                        },
+                        _ => None,
+                    }
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert_eq!(num_sponsoring, [14, 12]);
+
+    // ... and the sponsor is named nowhere in the envelope.
+    let sponsor_key = stellar_strkey::ed25519::PublicKey::from_string(SPONSOR)
+        .unwrap()
+        .0;
+    assert!(!envelope_bytes.windows(32).any(|w| w == sponsor_key));
+
+    let expected: Vec<_> = [CLAIMANT, SPONSOR]
+        .iter()
+        .map(|a| tripwire_replay::Observation::TransactionParticipant {
+            transaction_hash: TX_HASH.to_string(),
+            account_id: a.to_string(),
+        })
+        .collect();
+    assert_eq!(entry.observations, expected);
+}

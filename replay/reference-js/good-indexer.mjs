@@ -14,7 +14,9 @@
 // moves both the operations and the contract events, and an indexer pinned to V1/V3 skips
 // that ledger without an error. And it takes contract events from wherever the meta
 // version puts them, never only from Soroban transactions, because since CAP-0067 a
-// classic Payment emits a SAC `transfer` event too.
+// classic Payment emits a SAC `transfer` event too. Transaction participants come from
+// the operation meta too: an operation can change an account the envelope never names
+// (a sponsor whose reserve is released, for one), and only the meta shows it.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,14 +26,31 @@ import { fileURLToPath } from 'node:url';
 const require = createRequire(path.join(path.dirname(fileURLToPath(import.meta.url)), 'x.js'));
 const { xdr, StrKey, SignerKey, scValToNative } = require('@stellar/stellar-sdk');
 
-// The per-transaction meta of every LedgerCloseMeta version: V0 and V1 carry
-// TransactionResultMeta, V2 (CAP-0063) carries TransactionResultMetaV1. Both name it
-// txApplyProcessing.
-function transactionMetas(lcm) {
+// The per-transaction results and meta of every LedgerCloseMeta version: V0 and V1 carry
+// TransactionResultMeta, V2 (CAP-0063) carries TransactionResultMetaV1. Both have the
+// same `result` pair and name the meta txApplyProcessing.
+function transactionResultMetas(lcm) {
   const ledger = lcm.v0 ?? lcm.v1 ?? lcm.v2;
   if (!ledger) throw new Error(`unknown LedgerCloseMeta arm ${lcm.type}`);
-  return ledger.txProcessing.map((trm) => trm.txApplyProcessing);
+  return ledger.txProcessing;
 }
+
+// The account a ledger-entry change touches, if it's an account entry. A removed entry
+// (an account merge) carries only its key.
+function changedAccount(change) {
+  const entry = change.created ?? change.updated ?? change.state ?? change.restored;
+  if (entry) {
+    return entry.data.type === 'account'
+      ? StrKey.encodeEd25519PublicKey(Buffer.from(entry.data.account.accountId.ed25519.value))
+      : null;
+  }
+  const key = change.removed;
+  return key?.type === 'account'
+    ? StrKey.encodeEd25519PublicKey(Buffer.from(key.account.accountId.ed25519.value))
+    : null;
+}
+
+const SUCCESS = new Set(['txSuccess', 'txFeeBumpInnerSuccess']);
 
 // Operation metas plus every contract event of one transaction, from whichever arm the
 // meta uses. V3 puts events only in sorobanMeta (it assumed only Soroban emits them);
@@ -95,10 +114,18 @@ for (const entry of manifest.entries) {
   const bytes = fs.readFileSync(path.join(corpus, entry.file));
   const observations = [];
   try {
-    for (const meta of transactionMetas(xdr.LedgerCloseMeta.fromXDR(bytes))) {
-      const { operations, events } = operationsAndEvents(meta);
+    for (const trm of transactionResultMetas(xdr.LedgerCloseMeta.fromXDR(bytes))) {
+      const { operations, events } = operationsAndEvents(trm.txApplyProcessing);
+      const txHash = Buffer.from(trm.result.transactionHash.value).toString('hex');
+      const succeeded = SUCCESS.has(trm.result.result.result.type);
+      const participants = new Set();
       for (const opMeta of operations) {
         for (const change of opMeta.changes) {
+          // Any account entry an operation of a successful transaction changes makes that
+          // account a participant, named in the envelope or not.
+          const account = changedAccount(change);
+          if (account && succeeded) participants.add(account);
+
           // Derived from the ledger meta's entry changes, not from the envelope's
           // operation type -- see docs/indexer-hardening-guide.md, section 3. This is
           // what catches a trustline created by a Soroban InvokeHostFunction call
@@ -132,6 +159,9 @@ for (const entry of manifest.entries) {
       for (const event of events) {
         const transfer = assetTransferred(event);
         if (transfer) observations.push(transfer);
+      }
+      for (const account of participants) {
+        observations.push({ kind: 'transaction_participant', transaction_hash: txHash, account_id: account });
       }
     }
   } catch {

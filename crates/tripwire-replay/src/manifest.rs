@@ -70,4 +70,14 @@ pub enum Observation {
         asset: String,
         amount: String,
     },
+    /// `account_id` is a participant in the transaction `transaction_hash` (lowercase hex):
+    /// its account entry changed in the meta of one of that successful transaction's
+    /// operations. The point: an account can be changed by an operation without being
+    /// named anywhere in the envelope -- a sponsor whose reserve is released when a
+    /// sponsored claimable balance is claimed (CAP-0033) is the case seen on pubnet -- so
+    /// only the meta says it took part.
+    TransactionParticipant {
+        transaction_hash: String,
+        account_id: String,
+    },
 }

@@ -8,16 +8,17 @@ use stellar_xdr::{
     HostFunction, Int128Parts, InvokeContractArgs, InvokeHostFunctionOp, InvokeHostFunctionResult,
     LedgerCloseMeta, LedgerCloseMetaExt, LedgerCloseMetaV1, LedgerCloseMetaV2, LedgerEntry,
     LedgerEntryChange, LedgerEntryChanges, LedgerEntryData, LedgerEntryExt, LedgerHeader,
-    LedgerHeaderExt, LedgerHeaderHistoryEntry, LedgerHeaderHistoryEntryExt, Limits, Memo,
-    MuxedAccount, Operation, OperationBody, OperationMeta, OperationMetaV2, OperationResult,
+    LedgerHeaderExt, LedgerHeaderHistoryEntry, LedgerHeaderHistoryEntryExt, LedgerKey, Limits,
+    Memo, MuxedAccount, Operation, OperationBody, OperationMeta, OperationMetaV2, OperationResult,
     OperationResultTr, PaymentOp, PaymentResult, Preconditions, PublicKey, ReadXdr, ScAddress,
     ScString, ScSymbol, ScVal, SequenceNumber, SetOptionsResult, Signer, StellarValue,
     StellarValueExt, String32, StringM, Thresholds, TimePoint, Transaction, TransactionEnvelope,
     TransactionEvent, TransactionEventStage, TransactionExt, TransactionMeta, TransactionMetaV3,
     TransactionMetaV4, TransactionPhase, TransactionResult, TransactionResultExt,
     TransactionResultMeta, TransactionResultMetaV1, TransactionResultPair, TransactionResultResult,
-    TransactionSetV1, TransactionV1Envelope, TrustLineAsset, TrustLineEntry, TrustLineEntryExt,
-    TxSetComponent, TxSetComponentTxsMaybeDiscountedFee, Uint256, VecM, WriteXdr,
+    TransactionSetV1, TransactionSignaturePayload, TransactionSignaturePayloadTaggedTransaction,
+    TransactionV1Envelope, TrustLineAsset, TrustLineEntry, TrustLineEntryExt, TxSetComponent,
+    TxSetComponentTxsMaybeDiscountedFee, Uint256, VecM, WriteXdr,
 };
 
 use crate::manifest::{Observation, ReplayEntry, Source, SourceKind};
@@ -32,9 +33,13 @@ fn zero_hash() -> Hash {
 /// A minimal, structurally valid ledger header. Linkage fields (previous-ledger hash,
 /// bucket-list hash, tx-set result hash) are zeroed: this isn't a historical-chain-valid
 /// ledger, only a structurally valid one an indexer's decoder will accept.
-fn minimal_ledger_header(ledger_seq: u32, tx_set_hash: Hash) -> Result<LedgerHeader> {
+fn minimal_ledger_header(
+    ledger_seq: u32,
+    ledger_version: u32,
+    tx_set_hash: Hash,
+) -> Result<LedgerHeader> {
     Ok(LedgerHeader {
-        ledger_version: 26,
+        ledger_version,
         previous_ledger_hash: zero_hash(),
         scp_value: StellarValue {
             tx_set_hash,
@@ -87,7 +92,14 @@ fn single_op_success(op_result: OperationResultTr) -> Result<TransactionResultPa
 }
 
 fn header_entry(ledger_seq: u32) -> Result<LedgerHeaderHistoryEntry> {
-    let header = minimal_ledger_header(ledger_seq, zero_hash())?;
+    header_entry_at_version(ledger_seq, 26)
+}
+
+fn header_entry_at_version(
+    ledger_seq: u32,
+    ledger_version: u32,
+) -> Result<LedgerHeaderHistoryEntry> {
+    let header = minimal_ledger_header(ledger_seq, ledger_version, zero_hash())?;
     let header_hash = Hash(sha256_32(&header.to_xdr(Limits::none())?));
     Ok(LedgerHeaderHistoryEntry {
         hash: header_hash,
@@ -577,6 +589,140 @@ fn cap67_classic_payment_transfer_event_ledger() -> Result<(ReplayEntry, Vec<u8>
     Ok((entry, bytes))
 }
 
+/// Mainnet. Only the captured pubnet entry uses it, to recompute its transaction's hash.
+const PUBNET_PASSPHRASE: &str = "Public Global Stellar Network ; September 2015";
+
+/// A real pubnet transaction, sliced verbatim out of pubnet ledger 59280000 (see
+/// `captured_pubnet_claimed_sponsored_balance_ledger` for provenance): its envelope, and
+/// its whole `TransactionResultMetaV1` (result pair, fee processing, V4 meta).
+static PUBNET_SPONSOR_TX_ENVELOPE: &[u8] =
+    include_bytes!("../captured/pubnet-59280000-74484df6-envelope.xdr");
+static PUBNET_SPONSOR_TX_RESULT_META: &[u8] =
+    include_bytes!("../captured/pubnet-59280000-74484df6-result-meta.xdr");
+
+/// The network hash of a v1 transaction envelope: sha256 of its signature payload.
+pub fn transaction_hash(tx: &TransactionEnvelope, passphrase: &str) -> Result<Hash> {
+    let TransactionEnvelope::Tx(v1) = tx else {
+        bail!("expected a v1 transaction envelope");
+    };
+    let payload = TransactionSignaturePayload {
+        network_id: Hash(sha256_32(passphrase.as_bytes())),
+        tagged_transaction: TransactionSignaturePayloadTaggedTransaction::Tx(v1.tx.clone()),
+    };
+    Ok(Hash(sha256_32(&payload.to_xdr(Limits::none())?)))
+}
+
+/// Every account whose account entry any operation's meta touches, in first-seen order.
+fn accounts_changed_by_operations(operations: &[OperationMetaV2]) -> Result<Vec<String>> {
+    let mut accounts = Vec::new();
+    for op in operations {
+        for change in op.changes.0.iter() {
+            let account = match change {
+                LedgerEntryChange::Created(e)
+                | LedgerEntryChange::Updated(e)
+                | LedgerEntryChange::State(e)
+                | LedgerEntryChange::Restored(e) => match &e.data {
+                    LedgerEntryData::Account(a) => Some(&a.account_id),
+                    _ => None,
+                },
+                LedgerEntryChange::Removed(LedgerKey::Account(k)) => Some(&k.account_id),
+                LedgerEntryChange::Removed(_) => None,
+            };
+            if let Some(id) = account {
+                let strkey = encode_account_id(id)?;
+                if !accounts.contains(&strkey) {
+                    accounts.push(strkey);
+                }
+            }
+        }
+    }
+    Ok(accounts)
+}
+
+/// A real pubnet transaction in which an operation changes an account the envelope never
+/// names. The claimant adds a trustline and claims a claimable balance that a third
+/// account sponsored. Claiming it releases the sponsor's reserve, so the operation meta
+/// updates the sponsor's account entry (`numSponsoring` 14 to 12). The envelope and the
+/// whole per-transaction meta are real; only the ledger around them is synthetic.
+fn captured_pubnet_claimed_sponsored_balance_ledger() -> Result<(ReplayEntry, Vec<u8>)> {
+    const LEDGER: u32 = 59_280_000;
+    const LEDGER_VERSION: u32 = 23; // the real ledger's protocol version
+    let tx = TransactionEnvelope::from_xdr(PUBNET_SPONSOR_TX_ENVELOPE, Limits::none())
+        .context("decoding the captured pubnet envelope")?;
+    let result_meta =
+        TransactionResultMetaV1::from_xdr(PUBNET_SPONSOR_TX_RESULT_META, Limits::none())
+            .context("decoding the captured pubnet result meta")?;
+
+    // The two captured files belong together: the envelope's pubnet hash is the hash the
+    // result pair records.
+    let hash = transaction_hash(&tx, PUBNET_PASSPHRASE)?;
+    if hash != result_meta.result.transaction_hash {
+        bail!("captured envelope and result meta are from different transactions");
+    }
+    if !matches!(
+        result_meta.result.result.result,
+        TransactionResultResult::TxSuccess(_)
+    ) {
+        bail!("the captured transaction should have succeeded");
+    }
+    let TransactionMeta::V4(meta) = &result_meta.tx_apply_processing else {
+        bail!("expected the captured transaction's meta to be V4");
+    };
+    let participants = accounts_changed_by_operations(&meta.operations)?;
+    let transaction_hash = hex::encode(hash.0);
+
+    let ledger = LedgerCloseMeta::V2(LedgerCloseMetaV2 {
+        ext: LedgerCloseMetaExt::V0,
+        ledger_header: header_entry_at_version(LEDGER, LEDGER_VERSION)?,
+        tx_set: single_tx_set(&tx)?,
+        tx_processing: VecM::try_from(vec![result_meta.clone()])?,
+        upgrades_processing: VecM::default(),
+        scp_info: VecM::default(),
+        total_byte_size_of_live_soroban_state: 0,
+        evicted_keys: VecM::default(),
+    });
+    let bytes = ledger.to_xdr(Limits::none())?;
+
+    let entry = ReplayEntry {
+        id: "captured-pubnet-claimed-sponsored-balance-ledger".to_string(),
+        title: "A real pubnet claim of a sponsored claimable balance, where the sponsor is \
+                changed by the operation but named nowhere in the envelope"
+            .to_string(),
+        cap: Some("CAP-0033".to_string()),
+        file: "entries/captured-pubnet-claimed-sponsored-balance-ledger.xdr".to_string(),
+        sha256: sha256_hex(&bytes),
+        source: Source {
+            kind: SourceKind::RealTxSyntheticLedger,
+            detail: format!(
+                "The transaction is real: pubnet ledger {LEDGER} (protocol {LEDGER_VERSION}, \
+                 closed 2025-10-08T00:12:58Z), transaction {transaction_hash}, index 12 of 317 \
+                 in tx_processing. Read on 2026-12-14 from the AWS public blockchain data \
+                 lake, https://aws-public-blockchain.s3.us-east-2.amazonaws.com/v1.1/stellar/\
+                 ledgers/pubnet/FC77B3FF--59264000-59327999/FC77757F--59280000.xdr.zst \
+                 (zstd LedgerCloseMetaBatch, sha256 \
+                 9b0b469f30562f24a29273e112d6a20590ef45cc675229f28cf8794446e5f912). Two \
+                 pieces were re-encoded from it unchanged: the envelope (the tx-set member \
+                 whose pubnet hash matches) and its whole TransactionResultMetaV1 (result \
+                 pair, fee_processing, TransactionMetaV4, post_tx_apply_fee_processing). The \
+                 generator recomputes the hash from the envelope and requires it to match the \
+                 result pair. The ledger around them is synthetic: header (real ledger_seq \
+                 and protocol version, zeroed hashes and close time) and a one-transaction \
+                 tx set. Found in a published sweep of pubnet ledgers on wallet-backend#677."
+            ),
+        },
+        sightings: vec![format!("{WALLET_BACKEND}/677")],
+        observations: participants
+            .into_iter()
+            .map(|account_id| Observation::TransactionParticipant {
+                transaction_hash: transaction_hash.clone(),
+                account_id,
+            })
+            .collect(),
+    };
+
+    Ok((entry, bytes))
+}
+
 fn encode_account_id(id: &AccountId) -> Result<String> {
     let PublicKey::PublicKeyTypeEd25519(Uint256(bytes)) = &id.0;
     Ok(stellar_strkey::ed25519::PublicKey(*bytes)
@@ -589,5 +735,6 @@ pub fn generate_replay_entries() -> Result<Vec<(ReplayEntry, Vec<u8>)>> {
         captured_signed_payload_signer_ledger()?,
         cap73_sac_trust_ledger()?,
         cap67_classic_payment_transfer_event_ledger()?,
+        captured_pubnet_claimed_sponsored_balance_ledger()?,
     ])
 }
