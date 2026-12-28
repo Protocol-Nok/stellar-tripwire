@@ -4,6 +4,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.0]
+
 ### Added
 - `docs/wallet-backend-validation.md` runs 4 and 5: wallet-backend#677 checked against
   wallet-backend's real `indexer.ProcessLedger` pipeline. On `main` @ `b6676f8f` the
