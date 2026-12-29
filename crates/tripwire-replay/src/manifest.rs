@@ -99,4 +99,34 @@ pub enum Observation {
         asset: String,
         amount: String,
     },
+    /// A `ContractDataEntry` was written at `contract` (a `C...` strkey) under key `key`
+    /// (the `ScVal` key's canonical display -- a `Symbol`'s text, since that's the key
+    /// shape a contract's own named storage slots use) with `durability` (`"persistent"`
+    /// or `"temporary"`). CAP-0046-02 (part of the Soroban Lifecycle CAP family). The
+    /// point: an indexer whose `LedgerEntryChanges` dispatch only handles classic entry
+    /// types (account, trustline, offer, ...) has no code path for Soroban's own
+    /// per-contract storage at all.
+    ContractDataWritten {
+        contract: String,
+        key: String,
+        durability: String,
+    },
+    /// A `ContractCodeEntry` with this wasm `hash` (lowercase hex) exists in the ledger's
+    /// entry changes: the contract's deployed executable, a distinct ledger-entry type
+    /// from `ContractDataEntry`'s per-contract storage. CAP-0046-02.
+    ContractCodeDeployed { hash: String },
+    /// `LedgerCloseMetaV1/V2.evicted_keys` named a `ContractDataEntry` key -- `contract`
+    /// (a `C...` strkey) and `key` (the canonical display of the `ScVal` key) -- as
+    /// evicted this ledger close (CAP-0046-12 state archival). The point: this field
+    /// exists in every ledger this project builds, always empty until this entry, and an
+    /// indexer that never reads it has no way to know archival removed something.
+    ContractDataEvicted { contract: String, key: String },
+    /// An `ExtendFootprintTTLOp`/`RestoreFootprintOp` (CAP-0046-12) changed a `TtlEntry`'s
+    /// `live_until_ledger_seq` to this value (a decimal string), for the entry whose key
+    /// hashes to `key_hash` (lowercase hex). Distinct from `ContractDataEvicted`: this is
+    /// extending a still-live entry's lifetime, not reporting one that already expired.
+    ContractTtlExtended {
+        key_hash: String,
+        live_until_ledger_seq: String,
+    },
 }

@@ -28,12 +28,19 @@
 //   ClaimClaimableBalanceOp's removed entry (the pubnet #677 ledger has one) is silently
 //   unreported -- it has no code path for this ledger-entry type, the same class of gap
 //   as the CAP-0073 trustline bug, just a different entry type.
+// - CAP-0046-02: it has no code path at all for ContractData or ContractCode entries --
+//   Soroban's own per-contract storage and deployed wasm, the same class of gap as the
+//   two bugs above, just two more ledger-entry types with zero handling.
+// - CAP-0046-12: it never reads LedgerCloseMeta's own evictedKeys at all (a ledger-level
+//   field, not even per-transaction), and it has no code path for TtlEntry changes
+//   either -- two more unhandled facts from the same state-archival mechanism.
 //
 // It reads LedgerCloseMeta V1 and V2 and TransactionMeta V3 and V4 -- a protocol-23 ledger
 // isn't the bug here, so it must be a DROP and not a whole-ledger miss.
 //
-// All six bugs leave the indexer processing the ledger fine -- it just reports the wrong
-// fact, which the replay harness should catch as a DROP, not a crash.
+// All ten dropped observations (across seven classes of bug) leave the indexer processing
+// the ledger fine -- it just reports the wrong fact, which the replay harness should
+// catch as a DROP, not a crash.
 //
 //   node broken-indexer.mjs <corpus-dir>
 //

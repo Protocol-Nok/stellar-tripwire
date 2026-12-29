@@ -22,7 +22,11 @@
 // G-account destination -- the event's `topics` carry only the plain, unmuxed address.
 // And it matches a CAP-0023 claimed balance's `Removed` key against that same
 // operation's own State/Updated/Created change to recover the asset and amount the bare
-// key doesn't carry.
+// key doesn't carry. And it has a code path for Soroban's own per-contract storage
+// (CAP-0046-02's `ContractDataEntry`/`ContractCodeEntry`), a ledger-entry type no amount
+// of operation-type dispatch finds, since every Soroban call is `InvokeHostFunction`. And
+// it reads `LedgerCloseMeta`'s own `evictedKeys` (ledger-level, not per-transaction) and
+// `TtlEntry` changes, for CAP-0046-12 state archival.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -39,6 +43,13 @@ function transactionResultMetas(lcm) {
   const ledger = lcm.v0 ?? lcm.v1 ?? lcm.v2;
   if (!ledger) throw new Error(`unknown LedgerCloseMeta arm ${lcm.type}`);
   return ledger.txProcessing;
+}
+
+// CAP-0046-12: ledger-level, not per-transaction -- V0 has no evictedKeys field at all.
+function evictedKeys(lcm) {
+  const ledger = lcm.v0 ?? lcm.v1 ?? lcm.v2;
+  if (!ledger) throw new Error(`unknown LedgerCloseMeta arm ${lcm.type}`);
+  return ledger.evictedKeys ?? [];
 }
 
 // The account a ledger-entry change touches, if it's an account entry. A removed entry
@@ -127,7 +138,17 @@ for (const entry of manifest.entries) {
   const bytes = fs.readFileSync(path.join(corpus, entry.file));
   const observations = [];
   try {
-    for (const trm of transactionResultMetas(xdr.LedgerCloseMeta.fromXDR(bytes))) {
+    const lcm = xdr.LedgerCloseMeta.fromXDR(bytes);
+    for (const key of evictedKeys(lcm)) {
+      if (key.type !== 'contractData') continue; // the only evicted-entry shape this harness tests
+      const cd = key.contractData;
+      observations.push({
+        kind: 'contract_data_evicted',
+        contract: StrKey.encodeContract(Buffer.from(cd.contract.contractId.value)),
+        key: cd.key.sym !== undefined ? cd.key.sym.toString() : `<${cd.key.type}>`,
+      });
+    }
+    for (const trm of transactionResultMetas(lcm)) {
       const { operations, events } = operationsAndEvents(trm.txApplyProcessing);
       const txHash = Buffer.from(trm.result.transactionHash.value).toString('hex');
       const succeeded = SUCCESS.has(trm.result.result.result.type);
@@ -138,6 +159,19 @@ for (const entry of manifest.entries) {
           // account a participant, named in the envelope or not.
           const account = changedAccount(change);
           if (account && succeeded) participants.add(account);
+
+          // CAP-0046-02: a contract's own ContractCodeEntry is as often merely
+          // *referenced* (State, unchanged -- the usual case once a contract is already
+          // deployed) as it is Created, unlike every classic entry type below. Checked
+          // ahead of the `created`/`updated`-only entryData below, and on its own, so a
+          // State-only change isn't skipped by the `continue` that follows.
+          const codeEntry = (change.state ?? change.created ?? change.updated)?.data;
+          if (codeEntry?.type === 'contractCode') {
+            observations.push({
+              kind: 'contract_code_deployed',
+              hash: Buffer.from(codeEntry.contractCode.hash.value).toString('hex'),
+            });
+          }
 
           // Derived from the ledger meta's entry changes, not from the envelope's
           // operation type -- see docs/indexer-hardening-guide.md, section 3. This is
@@ -165,6 +199,27 @@ for (const entry of manifest.entries) {
               kind: 'trustline_created',
               account_id: StrKey.encodeEd25519PublicKey(Buffer.from(trustLine.accountId.ed25519.value)),
               asset: canonicalAsset(trustLine.asset),
+            });
+          } else if (entryData.data.type === 'contractData') {
+            // CAP-0046-02: Soroban's own per-contract storage, a ledger-entry type
+            // distinct from every classic one above -- no operation-type dispatch can
+            // find this, since InvokeHostFunction covers every Soroban call.
+            const cd = entryData.data.contractData;
+            observations.push({
+              kind: 'contract_data_written',
+              contract: StrKey.encodeContract(Buffer.from(cd.contract.contractId.value)),
+              key: cd.key.sym !== undefined ? cd.key.sym.toString() : `<${cd.key.type}>`,
+              durability: cd.durability.name,
+            });
+          } else if (entryData.data.type === 'ttl') {
+            // CAP-0046-12: Created/Updated only, deliberately not change.state above --
+            // the fact worth reporting is the new live-until value, not the unchanged
+            // "before" snapshot a State-only change on this same key also carries.
+            const ttl = entryData.data.ttl;
+            observations.push({
+              kind: 'contract_ttl_extended',
+              key_hash: Buffer.from(ttl.keyHash.value).toString('hex'),
+              live_until_ledger_seq: String(ttl.liveUntilLedgerSeq),
             });
           }
         }
