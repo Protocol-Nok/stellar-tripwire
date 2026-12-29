@@ -2,24 +2,26 @@
 
 use anyhow::{Context, Result, bail};
 use stellar_xdr::{
-    AccountEntry, AccountEntryExt, AccountId, AlphaNum4, Asset, AssetCode4, ClaimableBalanceId,
-    ContractEvent, ContractEventBody, ContractEventType, ContractEventV0, ContractId,
-    ContractIdPreimage, ExtensionPoint, GeneralizedTransactionSet, Hash, HashIdPreimage,
-    HashIdPreimageContractId, HostFunction, Int128Parts, InvokeContractArgs, InvokeHostFunctionOp,
-    InvokeHostFunctionResult, LedgerCloseMeta, LedgerCloseMetaExt, LedgerCloseMetaV1,
-    LedgerCloseMetaV2, LedgerEntry, LedgerEntryChange, LedgerEntryChanges, LedgerEntryData,
-    LedgerEntryExt, LedgerHeader, LedgerHeaderExt, LedgerHeaderHistoryEntry,
-    LedgerHeaderHistoryEntryExt, LedgerKey, Limits, Memo, MuxedAccount, MuxedContract, Operation,
-    OperationBody, OperationMeta, OperationMetaV2, OperationResult, OperationResultTr, PaymentOp,
-    PaymentResult, Preconditions, PublicKey, ReadXdr, ScAddress, ScMap, ScMapEntry, ScString,
-    ScSymbol, ScVal, SequenceNumber, SetOptionsResult, Signer, StellarValue, StellarValueExt,
-    String32, StringM, Thresholds, TimePoint, Transaction, TransactionEnvelope, TransactionEvent,
+    AccountEntry, AccountEntryExt, AccountId, AlphaNum4, Asset, AssetCode4, BytesM,
+    ClaimableBalanceId, ContractCodeEntry, ContractCodeEntryExt, ContractDataDurability,
+    ContractDataEntry, ContractEvent, ContractEventBody, ContractEventType, ContractEventV0,
+    ContractId, ContractIdPreimage, ExtendFootprintTtlOp, ExtendFootprintTtlResult, ExtensionPoint,
+    GeneralizedTransactionSet, Hash, HashIdPreimage, HashIdPreimageContractId, HostFunction,
+    Int128Parts, InvokeContractArgs, InvokeHostFunctionOp, InvokeHostFunctionResult,
+    LedgerCloseMeta, LedgerCloseMetaExt, LedgerCloseMetaV1, LedgerCloseMetaV2, LedgerEntry,
+    LedgerEntryChange, LedgerEntryChanges, LedgerEntryData, LedgerEntryExt, LedgerHeader,
+    LedgerHeaderExt, LedgerHeaderHistoryEntry, LedgerHeaderHistoryEntryExt, LedgerKey,
+    LedgerKeyContractData, Limits, Memo, MuxedAccount, MuxedContract, Operation, OperationBody,
+    OperationMeta, OperationMetaV2, OperationResult, OperationResultTr, PaymentOp, PaymentResult,
+    Preconditions, PublicKey, ReadXdr, ScAddress, ScMap, ScMapEntry, ScString, ScSymbol, ScVal,
+    SequenceNumber, SetOptionsResult, Signer, StellarValue, StellarValueExt, String32, StringM,
+    Thresholds, TimePoint, Transaction, TransactionEnvelope, TransactionEvent,
     TransactionEventStage, TransactionExt, TransactionMeta, TransactionMetaV3, TransactionMetaV4,
     TransactionPhase, TransactionResult, TransactionResultExt, TransactionResultMeta,
     TransactionResultMetaV1, TransactionResultPair, TransactionResultResult, TransactionSetV1,
     TransactionSignaturePayload, TransactionSignaturePayloadTaggedTransaction,
-    TransactionV1Envelope, TrustLineAsset, TrustLineEntry, TrustLineEntryExt, TxSetComponent,
-    TxSetComponentTxsMaybeDiscountedFee, Uint256, VecM, WriteXdr,
+    TransactionV1Envelope, TrustLineAsset, TrustLineEntry, TrustLineEntryExt, TtlEntry,
+    TxSetComponent, TxSetComponentTxsMaybeDiscountedFee, Uint256, VecM, WriteXdr,
 };
 
 use crate::manifest::{Observation, ReplayEntry, Source, SourceKind};
@@ -118,6 +120,18 @@ fn minimal_ledger(
     entry_changes: Vec<LedgerEntryChange>,
     op_result: OperationResultTr,
 ) -> Result<LedgerCloseMeta> {
+    minimal_ledger_with_evictions(ledger_seq, tx, entry_changes, op_result, vec![])
+}
+
+/// As `minimal_ledger`, but with a non-empty `evicted_keys` -- CAP-0046-12's state
+/// archival, a field every other entry in this project leaves at its zero value.
+fn minimal_ledger_with_evictions(
+    ledger_seq: u32,
+    tx: &TransactionEnvelope,
+    entry_changes: Vec<LedgerEntryChange>,
+    op_result: OperationResultTr,
+    evicted_keys: Vec<LedgerKey>,
+) -> Result<LedgerCloseMeta> {
     let op_meta = OperationMeta {
         changes: LedgerEntryChanges(VecM::try_from(entry_changes)?),
     };
@@ -143,7 +157,7 @@ fn minimal_ledger(
         upgrades_processing: VecM::default(),
         scp_info: VecM::default(),
         total_byte_size_of_live_soroban_state: 0,
-        evicted_keys: VecM::default(),
+        evicted_keys: VecM::try_from(evicted_keys)?,
         unused: VecM::default(),
     }))
 }
@@ -303,7 +317,7 @@ fn cap73_sac_trust_ledger() -> Result<(ReplayEntry, Vec<u8>)> {
         source_account: None,
         body: OperationBody::InvokeHostFunction(InvokeHostFunctionOp {
             host_function: HostFunction::InvokeContract(InvokeContractArgs {
-                contract_address: ScAddress::Contract(contract),
+                contract_address: ScAddress::Contract(contract.clone()),
                 function_name: ScSymbol("trust".parse()?),
                 args: VecM::default(),
             }),
@@ -333,11 +347,41 @@ fn cap73_sac_trust_ledger() -> Result<(ReplayEntry, Vec<u8>)> {
         ext: TrustLineEntryExt::V0,
     };
 
-    let changes = vec![LedgerEntryChange::Created(LedgerEntry {
-        last_modified_ledger_seq: 3,
-        data: LedgerEntryData::Trustline(trustline),
-        ext: LedgerEntryExt::V0,
-    })];
+    // CAP-0046-02: the same invocation also touches the contract's own ledger entries --
+    // a storage write under a named key, and the deployed wasm itself. Neither is
+    // required to make a trust() call succeed; they're here because nothing in this
+    // project decoded either entry type before this.
+    let contract_data = ContractDataEntry {
+        ext: ExtensionPoint::V0,
+        contract: ScAddress::Contract(contract.clone()),
+        key: ScVal::Symbol(ScSymbol("owner".parse()?)),
+        durability: ContractDataDurability::Persistent,
+        val: ScVal::Address(ScAddress::Account(holder.clone())),
+    };
+    let wasm_hash = Hash([0x44; 32]);
+    let contract_code = ContractCodeEntry {
+        ext: ContractCodeEntryExt::V0,
+        hash: wasm_hash.clone(),
+        code: BytesM::try_from(vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00])?, // wasm magic + version
+    };
+
+    let changes = vec![
+        LedgerEntryChange::Created(LedgerEntry {
+            last_modified_ledger_seq: 3,
+            data: LedgerEntryData::Trustline(trustline),
+            ext: LedgerEntryExt::V0,
+        }),
+        LedgerEntryChange::Created(LedgerEntry {
+            last_modified_ledger_seq: 3,
+            data: LedgerEntryData::ContractData(contract_data),
+            ext: LedgerEntryExt::V0,
+        }),
+        LedgerEntryChange::State(LedgerEntry {
+            last_modified_ledger_seq: 1,
+            data: LedgerEntryData::ContractCode(contract_code),
+            ext: LedgerEntryExt::V0,
+        }),
+    ];
 
     let ledger = minimal_ledger(
         3,
@@ -361,14 +405,29 @@ fn cap73_sac_trust_ledger() -> Result<(ReplayEntry, Vec<u8>)> {
                      calling a contract's trust function, and the trustline ledger-entry \
                      change a correct stellar-core would have produced from it. The contract \
                      address and the issuer/holder accounts are placeholders -- this \
-                     reproduces wallet-backend#731's shape structurally, not byte for byte."
+                     reproduces wallet-backend#731's shape structurally, not byte for byte. \
+                     Also carries this project's only coverage of CAP-0046-02: a \
+                     ContractDataEntry write (a Persistent, Symbol-keyed storage slot) and a \
+                     ContractCodeEntry (the deployed wasm, magic bytes only) for the same \
+                     contract, neither required for trust() to succeed but both real \
+                     ledger-entry types this invocation's meta would carry on a live network."
                 .to_string(),
         },
         sightings: vec![format!("{WALLET_BACKEND}/731")],
-        observations: vec![Observation::TrustlineCreated {
-            account_id: encode_account_id(&holder)?,
-            asset: format!("USD:{}", encode_account_id(&issuer)?),
-        }],
+        observations: vec![
+            Observation::TrustlineCreated {
+                account_id: encode_account_id(&holder)?,
+                asset: format!("USD:{}", encode_account_id(&issuer)?),
+            },
+            Observation::ContractDataWritten {
+                contract: encode_contract_id(&contract),
+                key: "owner".to_string(),
+                durability: "persistent".to_string(),
+            },
+            Observation::ContractCodeDeployed {
+                hash: hex::encode(wasm_hash.0),
+            },
+        ],
     };
 
     Ok((entry, bytes))
@@ -931,6 +990,109 @@ fn encode_account_id(id: &AccountId) -> Result<String> {
         .to_string())
 }
 
+/// A wholly synthetic ledger exercising `LedgerCloseMetaV1.evicted_keys`
+/// (CAP-0046-12 state archival), a field every other entry in this project leaves at
+/// its zero value: an unrelated contract's `ContractDataEntry` key is named evicted,
+/// while the transaction's own `ExtendFootprintTTLOp` extends a different, still-live
+/// entry's `TtlEntry.live_until_ledger_seq`. Two distinct CAP-0046-12 facts (one entry
+/// expiring away, one being kept alive), deliberately not entangled with each other.
+fn evicted_contract_data_ledger() -> Result<(ReplayEntry, Vec<u8>)> {
+    const LEDGER: u32 = 6;
+    const LIVE_UNTIL: u32 = 600_000;
+
+    let holder_key = synthetic_key(0xAA, 0xAA);
+    let evicted_contract = ContractId(Hash(synthetic_key(0xCC, 0xCC).0));
+    let evicted_key = LedgerKey::ContractData(LedgerKeyContractData {
+        contract: ScAddress::Contract(evicted_contract.clone()),
+        key: ScVal::Symbol(ScSymbol("cache".parse()?)),
+        durability: ContractDataDurability::Temporary,
+    });
+
+    let op = Operation {
+        source_account: None,
+        body: OperationBody::ExtendFootprintTtl(ExtendFootprintTtlOp {
+            ext: ExtensionPoint::V0,
+            extend_to: 500_000,
+        }),
+    };
+    let tx = TransactionEnvelope::Tx(TransactionV1Envelope {
+        tx: Transaction {
+            source_account: MuxedAccount::Ed25519(holder_key),
+            fee: 100,
+            seq_num: SequenceNumber(1),
+            cond: Preconditions::None,
+            memo: Memo::None,
+            operations: VecM::try_from(vec![op])?,
+            ext: TransactionExt::V0,
+        },
+        signatures: VecM::default(),
+    });
+
+    let key_hash = Hash(synthetic_key(0xDD, 0xDD).0);
+    let changes = vec![
+        LedgerEntryChange::State(LedgerEntry {
+            last_modified_ledger_seq: 1,
+            data: LedgerEntryData::Ttl(TtlEntry {
+                key_hash: key_hash.clone(),
+                live_until_ledger_seq: 100_000,
+            }),
+            ext: LedgerEntryExt::V0,
+        }),
+        LedgerEntryChange::Updated(LedgerEntry {
+            last_modified_ledger_seq: LEDGER,
+            data: LedgerEntryData::Ttl(TtlEntry {
+                key_hash: key_hash.clone(),
+                live_until_ledger_seq: LIVE_UNTIL,
+            }),
+            ext: LedgerEntryExt::V0,
+        }),
+    ];
+
+    let ledger = minimal_ledger_with_evictions(
+        LEDGER,
+        &tx,
+        changes,
+        OperationResultTr::ExtendFootprintTtl(ExtendFootprintTtlResult::Success),
+        vec![evicted_key],
+    )?;
+    let bytes = ledger.to_xdr(Limits::none())?;
+
+    let entry = ReplayEntry {
+        id: "evicted-contract-data-ledger".to_string(),
+        title: "A ContractDataEntry evicted in evicted_keys, alongside an \
+                ExtendFootprintTTLOp keeping a different entry alive"
+            .to_string(),
+        cap: Some("CAP-0046-12".to_string()),
+        file: "entries/evicted-contract-data-ledger.xdr".to_string(),
+        sha256: sha256_hex(&bytes),
+        source: Source {
+            kind: SourceKind::Synthetic,
+            detail: "Everything here is constructed. LedgerCloseMetaV1.evicted_keys names \
+                     one ContractData key (a Temporary-durability \"cache\" slot on an \
+                     unrelated contract) as evicted this ledger close -- this field is a \
+                     VecM every other entry in this project leaves empty. Separately, the \
+                     transaction's own ExtendFootprintTTLOp changes a different, still-live \
+                     entry's TtlEntry.live_until_ledger_seq from 100,000 to 600,000. The two \
+                     facts are deliberately unrelated: eviction and extension are opposite \
+                     outcomes for CAP-0046-12's TTL mechanism, not two views of one entry."
+                .to_string(),
+        },
+        sightings: vec![],
+        observations: vec![
+            Observation::ContractDataEvicted {
+                contract: encode_contract_id(&evicted_contract),
+                key: "cache".to_string(),
+            },
+            Observation::ContractTtlExtended {
+                key_hash: hex::encode(key_hash.0),
+                live_until_ledger_seq: LIVE_UNTIL.to_string(),
+            },
+        ],
+    };
+
+    Ok((entry, bytes))
+}
+
 pub fn generate_replay_entries() -> Result<Vec<(ReplayEntry, Vec<u8>)>> {
     Ok(vec![
         captured_signed_payload_signer_ledger()?,
@@ -938,5 +1100,6 @@ pub fn generate_replay_entries() -> Result<Vec<(ReplayEntry, Vec<u8>)>> {
         cap67_classic_payment_transfer_event_ledger()?,
         captured_pubnet_claimed_sponsored_balance_ledger()?,
         cap84_muxed_contract_transfer_event_ledger()?,
+        evicted_contract_data_ledger()?,
     ])
 }

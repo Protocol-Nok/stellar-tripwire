@@ -103,7 +103,10 @@ fn the_cap73_entry_reports_a_trustline_created_by_invoke_host_function() {
     // InvokeHostFunction (no ChangeTrust anywhere), yet the expected observation is a
     // trustline created, proving the harness tests exactly the envelope-vs-meta mismatch
     // wallet-backend#731 describes.
-    use stellar_xdr::{LedgerCloseMeta, Limits, OperationBody, ReadXdr, TransactionEnvelope};
+    use stellar_xdr::{
+        LedgerCloseMeta, LedgerEntryChange, LedgerEntryData, Limits, OperationBody, ReadXdr,
+        TransactionEnvelope, TransactionMeta,
+    };
 
     let (entry, bytes) = generate_replay_entries()
         .unwrap()
@@ -114,7 +117,7 @@ fn the_cap73_entry_reports_a_trustline_created_by_invoke_host_function() {
     let LedgerCloseMeta::V1(v1) = ledger else {
         panic!("expected V1")
     };
-    let stellar_xdr::GeneralizedTransactionSet::V1(set) = v1.tx_set;
+    let stellar_xdr::GeneralizedTransactionSet::V1(set) = &v1.tx_set;
     let stellar_xdr::TransactionPhase::V0(components) = &set.phases[0] else {
         panic!("expected a V0 phase")
     };
@@ -130,12 +133,48 @@ fn the_cap73_entry_reports_a_trustline_created_by_invoke_host_function() {
         "expected an InvokeHostFunction operation"
     );
 
-    assert_eq!(entry.observations.len(), 1);
+    // CAP-0046-02: the same operation's meta also carries a ContractDataEntry and a
+    // ContractCodeEntry, two ledger-entry types no other entry in this project exercises.
+    let TransactionMeta::V3(meta) = &v1.tx_processing[0].tx_apply_processing else {
+        panic!("expected TransactionMetaV3")
+    };
+    let changes = &meta.operations[0].changes;
+    assert!(
+        changes.0.iter().any(|c| matches!(
+            c,
+            LedgerEntryChange::Created(e) if matches!(e.data, LedgerEntryData::ContractData(_))
+        )),
+        "expected a Created ContractData change"
+    );
+    assert!(
+        changes.0.iter().any(|c| matches!(
+            c,
+            LedgerEntryChange::State(e) if matches!(e.data, LedgerEntryData::ContractCode(_))
+        )),
+        "expected a State ContractCode change"
+    );
+
+    assert_eq!(entry.observations.len(), 3);
     match &entry.observations[0] {
         tripwire_replay::Observation::TrustlineCreated { asset, .. } => {
             assert!(asset.starts_with("USD:G"), "unexpected asset: {asset}");
         }
         other => panic!("expected a TrustlineCreated observation, got {other:?}"),
+    }
+    match &entry.observations[1] {
+        tripwire_replay::Observation::ContractDataWritten {
+            key, durability, ..
+        } => {
+            assert_eq!(key, "owner");
+            assert_eq!(durability, "persistent");
+        }
+        other => panic!("expected a ContractDataWritten observation, got {other:?}"),
+    }
+    match &entry.observations[2] {
+        tripwire_replay::Observation::ContractCodeDeployed { hash } => {
+            assert_eq!(hash.len(), 64, "expected lowercase hex of a 32-byte hash");
+        }
+        other => panic!("expected a ContractCodeDeployed observation, got {other:?}"),
     }
 }
 
@@ -345,4 +384,79 @@ fn the_pubnet_entry_embeds_the_real_transaction_and_its_sponsor_is_only_in_the_m
         amount: BALANCE_AMOUNT.to_string(),
     });
     assert_eq!(entry.observations, expected);
+}
+
+#[test]
+fn the_evicted_keys_entry_names_an_evicted_contract_data_key_and_extends_a_different_ttl() {
+    // The one entry with a non-empty evicted_keys, and the one entry with an
+    // ExtendFootprintTTLOp -- two unrelated CAP-0046-12 facts, not two views of one entry.
+    use stellar_xdr::{LedgerCloseMeta, LedgerEntryData, Limits, OperationBody, ReadXdr};
+
+    let (entry, bytes) = generate_replay_entries()
+        .unwrap()
+        .into_iter()
+        .find(|(e, _)| e.id == "evicted-contract-data-ledger")
+        .unwrap();
+    let LedgerCloseMeta::V1(v1) = LedgerCloseMeta::from_xdr(&bytes, Limits::none()).unwrap() else {
+        panic!("expected V1")
+    };
+    assert_eq!(v1.evicted_keys.len(), 1);
+    assert!(
+        matches!(&v1.evicted_keys[0], stellar_xdr::LedgerKey::ContractData(_)),
+        "expected the evicted key to be ContractData"
+    );
+
+    let stellar_xdr::GeneralizedTransactionSet::V1(set) = &v1.tx_set;
+    let stellar_xdr::TransactionPhase::V0(components) = &set.phases[0] else {
+        panic!("expected a V0 phase")
+    };
+    let stellar_xdr::TxSetComponent::TxsetCompTxsMaybeDiscountedFee(c) = &components[0];
+    let stellar_xdr::TransactionEnvelope::Tx(tx) = &c.txs[0] else {
+        panic!("expected a v1 envelope")
+    };
+    assert!(
+        matches!(
+            tx.tx.operations[0].body,
+            OperationBody::ExtendFootprintTtl(_)
+        ),
+        "expected an ExtendFootprintTTLOp"
+    );
+
+    let stellar_xdr::TransactionMeta::V3(meta) = &v1.tx_processing[0].tx_apply_processing else {
+        panic!("expected TransactionMetaV3")
+    };
+    let ttl_changes: Vec<_> = meta.operations[0]
+        .changes
+        .0
+        .iter()
+        .filter(|c| {
+            matches!(
+                c,
+                stellar_xdr::LedgerEntryChange::State(e) | stellar_xdr::LedgerEntryChange::Updated(e)
+                    if matches!(e.data, LedgerEntryData::Ttl(_))
+            )
+        })
+        .collect();
+    assert_eq!(
+        ttl_changes.len(),
+        2,
+        "expected a before and after TtlEntry change"
+    );
+
+    assert_eq!(entry.observations.len(), 2);
+    match &entry.observations[0] {
+        tripwire_replay::Observation::ContractDataEvicted { key, .. } => {
+            assert_eq!(key, "cache");
+        }
+        other => panic!("expected a ContractDataEvicted observation, got {other:?}"),
+    }
+    match &entry.observations[1] {
+        tripwire_replay::Observation::ContractTtlExtended {
+            live_until_ledger_seq,
+            ..
+        } => {
+            assert_eq!(live_until_ledger_seq, "600000");
+        }
+        other => panic!("expected a ContractTtlExtended observation, got {other:?}"),
+    }
 }

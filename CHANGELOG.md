@@ -39,6 +39,31 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `docs/cap-coverage.md`: CAP-0015, CAP-0019, CAP-0021, CAP-0024, CAP-0035, and CAP-0084
   move to "Covered"; CAP-0033's gap row narrows to `RevokeSponsorshipOp` and the
   sponsoring-ID extensions on non-account entries (14 covered, 11 gaps, up from 8/17).
+- `tripwire-corpus` entry `create-claimable-balance-predicate-tree` (closes #17, CAP-0023):
+  `CreateClaimableBalanceOp` with an `And`/`Not` predicate tree. Plus a new `Observation`,
+  `ClaimableBalanceClaimed`, wired into the existing real pubnet entry
+  (`captured-pubnet-claimed-sponsored-balance-ledger`): its `ClaimClaimableBalanceOp`
+  removes a real `ClaimableBalanceEntry`, matched against that same operation's own
+  `State` change for the asset/amount the bare `Removed` key doesn't carry.
+- `cap73-sac-trust-ledger` gains a `ContractDataEntry` write and a `ContractCodeEntry`
+  (closes #21, CAP-0046-02), neither required for its `trust()` call to succeed but both
+  real ledger-entry types that invocation's meta would carry. Two new `Observation`
+  kinds, `ContractDataWritten`/`ContractCodeDeployed`. `good-indexer.mjs` gains a
+  state-including code path for `ContractCodeEntry` specifically (it's as often merely
+  *referenced*, unchanged, as it is created, unlike every classic entry type).
+  `broken-indexer.mjs` dropped both for free (no code path at all for either type).
+- New replay entry `evicted-contract-data-ledger` (closes #23, CAP-0046-12): the only
+  entry with a non-empty `LedgerCloseMetaV1.evicted_keys` (every other entry leaves it at
+  its zero value), naming a `ContractDataEntry` key as evicted, alongside an unrelated
+  `ExtendFootprintTTLOp` extending a different, still-live entry's
+  `TtlEntry.live_until_ledger_seq`. Two new `Observation` kinds,
+  `ContractDataEvicted`/`ContractTtlExtended`. `minimal_ledger()` gains an
+  evicted-keys-carrying variant, `minimal_ledger_with_evictions()`.
+  `broken-indexer.mjs` dropped both for free too (no code path for either field).
+- `docs/cap-coverage.md`: CAP-0023, CAP-0046-02, and CAP-0046-12 move to "Covered" (17
+  covered, 8 gaps, up from 15/10). `docs/replay-protocol.md` documents all five new
+  observation kinds. `scripts/prove-detection-replay.sh` now requires ten drops across
+  seven classes of bug (up from six across five).
 
 ### Fixed
 - The previous `Unreleased` entry above had accidentally deleted this file's `## [0.2.0]`

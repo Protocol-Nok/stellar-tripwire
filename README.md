@@ -9,7 +9,7 @@
 
 Every application that reads the ledger decodes XDR, and rare shapes keep breaking those readers because nobody tested them. A fix lands in one SDK and never reaches the others. Tripwire turns each of those bugs into a regression test that every implementation can run.
 
-> Status: early. Four adapters (JavaScript, Go, Java, Python), fourteen corpus entries (one captured from a real ledger, thirteen synthetic), six check kinds, an indexer replay harness with five entries (two built around real transactions) and two reference indexers, and all three planned linter rules. See [Roadmap](ROADMAP.md).
+> Status: early. Four adapters (JavaScript, Go, Java, Python), fourteen corpus entries (one captured from a real ledger, thirteen synthetic), six check kinds, an indexer replay harness with six entries (two built around real transactions) and two reference indexers, and all three planned linter rules. See [Roadmap](ROADMAP.md).
 
 ## What it already catches
 
@@ -93,7 +93,12 @@ byte, not just that some transaction decodes. The second is wholly synthetic
 official `stellar xdr decode` CLI as exactly what it claims: an
 `invoke_host_function` operation whose ledger meta creates a `trustline`
 entry, with no `change_trust` operation anywhere in the transaction — a test
-asserts that too, not just that the expected observation exists.
+asserts that too, not just that the expected observation exists. The same
+invocation's meta also carries a `ContractDataEntry` write (a `Persistent`,
+`Symbol`-keyed storage slot) and a `ContractCodeEntry` (the deployed wasm) —
+CAP-0046-02, two ledger-entry types no earlier entry decoded at all. Neither
+is required for `trust()` to succeed; they're there because nothing in this
+project read either entry type before.
 
 The third is also synthetic, and it is the only entry in the protocol-23 shape:
 a CAP-0063 `LedgerCloseMetaV2` carrying CAP-0067 `TransactionMetaV4`. Its transfer
@@ -134,13 +139,23 @@ instead, the same demultiplexing CAP-0027 already requires for a muxed
 G-account destination. Adding it required the same fix on the good indexer's
 side as CAP-0027 did: read the ID out of `data`, not `topics`.
 
+The sixth is synthetic and is the only entry with a non-empty
+`LedgerCloseMetaV1.evicted_keys` — a field every other entry in this project
+leaves at its zero value. It names a `ContractDataEntry` key as evicted
+(CAP-0046-12 state archival), while its own transaction's
+`ExtendFootprintTTLOp` separately changes a different, still-live entry's
+`TtlEntry.live_until_ledger_seq` from 100,000 to 600,000 — eviction and
+extension are opposite outcomes of the same TTL mechanism, deliberately not
+entangled in one entry.
+
 [`replay/reference-js/`](replay/reference-js) ships two reference indexers
 proving the harness catches a real mistake, not just that it can print a
 report: `good-indexer.mjs` derives the signer and trustline facts from the
 ledger meta's entry changes alone, never the envelope's operation type, and
 takes transfer events from wherever the meta version puts them. It counts every
-account an operation changes as a participant. It reports all seven correctly.
-`broken-indexer.mjs` reproduces six bugs at once. It
+account an operation changes as a participant. It reports all eleven correctly.
+`broken-indexer.mjs` reproduces seven classes of bug, ten dropped observations
+at once. It
 truncates the CAP-40 signer to 32 bytes exactly as #716 described. It only
 looks for a trustline change under a `ChangeTrust` operation's own code path,
 exactly as #731 described, so it misses the one created via
@@ -151,10 +166,12 @@ describes, so the claimant is reported and the sponsor is not. And its
 transfer-event parser never looks for `to_muxed_id`, so a transfer to a muxed
 contract address reports the plain contract address but silently drops which
 multiplexed ID it actually went to. And it has no code path at all for a
-claimed claimable balance, so CAP-0023's fact is unreported too.
+claimed claimable balance, so CAP-0023's fact is unreported too. And it has
+no code path at all for `ContractData`/`ContractCode` entries (CAP-0046-02,
+two drops) or for `evicted_keys`/`TtlEntry` changes (CAP-0046-12, two more).
 `scripts/prove-detection-replay.sh` runs both in CI (`detection-replay`) and
 requires the correct one to pass clean and the broken one to be caught on
-all six dropped observations, not just one.
+all ten dropped observations, not just one.
 
 ## Linter
 
@@ -190,12 +207,12 @@ The hardening guide tells indexer authors to check "what changed" against
 every operation type any CAP allows to produce it — so
 [`docs/cap-coverage.md`](docs/cap-coverage.md) holds this project to the
 same standard, against itself. It's a real audit, fetched from the live
-`stellar/stellar-protocol` CAP index rather than worked from memory: 15 CAPs
-have real corpus/replay coverage (CAP-0033 only partly), 10 more are verified, read-in-depth gaps
-(several already touching this project's own code — `evicted_keys` and
-`SorobanAuthorizationEntry` are fields `tripwire-replay` already sets,
-always empty), and the rest are scoped out with a stated reason or flagged
-as not yet individually read, not silently dropped.
+`stellar/stellar-protocol` CAP index rather than worked from memory: 17 CAPs
+have real corpus/replay coverage (CAP-0033 only partly), 8 more are verified, read-in-depth gaps
+(several already touching this project's own code — `TransactionPhase::V0` and
+`StellarValueExt::Basic` are the only cases `tripwire-replay` ever builds), and the rest
+are scoped out with a stated reason or flagged as not yet individually read, not silently
+dropped.
 `scripts/check-cap-coverage.sh` checks the "Covered" table's claimed entry
 IDs against what the generators actually produce today, in CI.
 
