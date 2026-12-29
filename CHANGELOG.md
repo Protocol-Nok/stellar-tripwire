@@ -4,7 +4,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [0.2.0]
+### Added
+- Five new `tripwire-corpus` entries closing #14, #15, #16, #18, #20:
+  `fee-bump-transaction-envelope` (CAP-0015, `TransactionEnvelope::TxFeeBump` with a fee
+  source distinct from the inner transaction's), `tx-v0-envelope` (CAP-0019, the legacy
+  `TransactionV0Envelope` whose source account is a bare `uint256`),
+  `preconditions-v2-extra-signers` (CAP-0021, `PreconditionsV2` with ledger bounds, a min
+  sequence number, min-seq-age/gap, and two extra signers), `path-payment-strict-send-multi-hop`
+  (CAP-0024, routed through two intermediate assets instead of a direct hop), and
+  `clawback-op-enabled-trustline` (CAP-0035, `SetTrustLineFlagsOp` enabling
+  `TRUSTLINE_CLAWBACK_ENABLED_FLAG` then `ClawbackOp` against that trustline, in one
+  transaction). None have a public sighting; all were flagged by this project's own
+  per-CAP audit. `docs/cap-coverage.md`: all five CAPs move from "Verified gaps" to
+  "Covered" (13 covered, 12 gaps remaining, up from 8/17).
+- Ran the JS reference adapter against all five new entries: 17/17 checks pass.
+
 
 ### Added
 - `docs/wallet-backend-validation.md` runs 4 and 5: wallet-backend#677 checked against
