@@ -16,7 +16,13 @@
 // version puts them, never only from Soroban transactions, because since CAP-0067 a
 // classic Payment emits a SAC `transfer` event too. Transaction participants come from
 // the operation meta too: an operation can change an account the envelope never names
-// (a sponsor whose reserve is released, for one), and only the meta shows it.
+// (a sponsor whose reserve is released, for one), and only the meta shows it. And it
+// reads `to_muxed_id` out of a transfer event's `data` map (CAP-0084) when the
+// destination is a muxed contract address, the same way it already has to for a muxed
+// G-account destination -- the event's `topics` carry only the plain, unmuxed address.
+// And it matches a CAP-0023 claimed balance's `Removed` key against that same
+// operation's own State/Updated/Created change to recover the asset and amount the bare
+// key doesn't carry.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -66,9 +72,12 @@ function operationsAndEvents(meta) {
 }
 
 // A CAP-0067 / SEP-41 transfer event: topics [transfer, from, to, asset], data either the
-// i128 amount or (with a memo or muxed destination) a map holding it under `amount`.
-// Reports the asset string the event carries; checking the emitting contract is the SAC
-// for that asset is a separate concern this reference indexer leaves out.
+// i128 amount or (with a memo or muxed destination) a map holding it under `amount`. When
+// `to` is a muxed contract address (CAP-0084), topics still carry only the plain, unmuxed
+// contract address -- the multiplexing ID is in `data` as `to_muxed_id` instead, the same
+// demultiplexing CAP-0027 already requires for a muxed G-account destination. Reports the
+// asset string the event carries; checking the emitting contract is the SAC for that asset
+// is a separate concern this reference indexer leaves out.
 function assetTransferred(event) {
   if (event.type.name !== 'contract') return null;
   const { topics, data } = event.body.v0;
@@ -79,12 +88,16 @@ function assetTransferred(event) {
   const native = scValToNative(data);
   const amount = typeof native === 'bigint' ? native : native?.amount;
   if (typeof amount !== 'bigint') return null;
+  const toMuxedId = typeof native === 'object' && native?.to_muxed_id !== undefined
+    ? native.to_muxed_id.toString()
+    : undefined;
   return {
     kind: 'asset_transferred',
     from: scValToNative(topics[1]),
     to: scValToNative(topics[2]),
     asset: String(scValToNative(topics[3])),
     amount: amount.toString(),
+    ...(toMuxedId !== undefined ? { to_muxed_id: toMuxedId } : {}),
   };
 }
 
@@ -154,6 +167,26 @@ for (const entry of manifest.entries) {
               asset: canonicalAsset(trustLine.asset),
             });
           }
+        }
+
+        // CAP-0023: a ClaimClaimableBalanceOp removes the entry by key alone, which
+        // carries no asset or amount -- those are only in the State/Updated/Created
+        // change for the same balance ID, in the same operation's meta.
+        const claimedBalances = new Map();
+        for (const change of opMeta.changes) {
+          const entryData = change.updated ?? change.created ?? change.state;
+          if (entryData?.data?.type !== 'claimableBalance') continue;
+          const cb = entryData.data.claimableBalance;
+          const id = Buffer.from(cb.balanceId.v0.value).toString('hex');
+          claimedBalances.set(id, { asset: canonicalAsset(cb.asset), amount: cb.amount.toString() });
+        }
+        for (const change of opMeta.changes) {
+          if (change.removed?.type !== 'claimableBalance') continue;
+          const id = Buffer.from(change.removed.claimableBalance.balanceId.v0.value).toString(
+            'hex',
+          );
+          const cb = claimedBalances.get(id);
+          if (cb) observations.push({ kind: 'claimable_balance_claimed', balance_id: id, ...cb });
         }
       }
       for (const event of events) {

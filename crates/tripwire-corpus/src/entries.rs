@@ -6,10 +6,12 @@
 
 use anyhow::Result;
 use stellar_xdr::{
-    AccountId, AlphaNum4, Asset, AssetCode4, BytesM, ChangeTrustAsset, ClawbackOp, ContractId,
-    Duration, FeeBumpTransaction, FeeBumpTransactionEnvelope, FeeBumpTransactionInnerTx, Hash,
-    Int128Parts, InvokeContractArgs, LedgerBounds, Limits, LiquidityPoolConstantProductParameters,
-    LiquidityPoolParameters, Memo, MuxedAccount, MuxedAccountMed25519, Operation, OperationBody,
+    AccountId, AlphaNum4, Asset, AssetCode4, BeginSponsoringFutureReservesOp, BytesM,
+    ChangeTrustAsset, ClaimPredicate, Claimant, ClaimantV0, ClawbackOp, ContractId,
+    CreateAccountOp, CreateClaimableBalanceOp, Duration, FeeBumpTransaction,
+    FeeBumpTransactionEnvelope, FeeBumpTransactionInnerTx, Hash, Int128Parts, InvokeContractArgs,
+    LedgerBounds, Limits, LiquidityPoolConstantProductParameters, LiquidityPoolParameters, Memo,
+    MuxedAccount, MuxedAccountMed25519, MuxedContract, Operation, OperationBody,
     PathPaymentStrictSendOp, PaymentOp, Preconditions, PreconditionsV2, PublicKey, ScAddress,
     ScBytes, ScMap, ScMapEntry, ScSymbol, ScVal, ScVec, SequenceNumber, SetOptionsOp,
     SetTrustLineFlagsOp, Signer, SignerKey, SignerKeyEd25519SignedPayload,
@@ -607,6 +609,115 @@ fn clawback_op_enabled_trustline() -> Result<Built> {
     ))
 }
 
+/// A sponsored account creation: `BeginSponsoringFutureReservesOp` naming the new
+/// account, a `CreateAccountOp` for it, then `EndSponsoringFutureReservesOp` sourced
+/// from that new account. Checks only the three operations' own shapes decode correctly
+/// — the *effect* (the created account's `AccountEntryExtensionV2` sponsoring fields) is
+/// ledger state, not something a corpus entry (a bare transaction value) carries; that
+/// belongs in a replay entry, which this one isn't.
+fn sponsored_account_creation() -> Result<Built> {
+    let sponsor = MuxedAccount::Ed25519(key(0x09, 0x1A));
+    let sponsored_key = key(0x0A, 0x1B);
+    let sponsored_id = account_id(sponsored_key.clone());
+    let begin = Operation {
+        source_account: None,
+        body: OperationBody::BeginSponsoringFutureReserves(BeginSponsoringFutureReservesOp {
+            sponsored_id: sponsored_id.clone(),
+        }),
+    };
+    let create = Operation {
+        source_account: None,
+        body: OperationBody::CreateAccount(CreateAccountOp {
+            destination: sponsored_id,
+            starting_balance: 0,
+        }),
+    };
+    let end = Operation {
+        source_account: Some(MuxedAccount::Ed25519(sponsored_key)),
+        body: OperationBody::EndSponsoringFutureReserves,
+    };
+    Ok(built(
+        "sponsored-account-creation",
+        "BeginSponsoringFutureReservesOp, a sponsored CreateAccountOp, then EndSponsoringFutureReservesOp",
+        Some("CAP-0033"),
+        "TransactionEnvelope",
+        to_bytes(&envelope(sponsor, vec![begin, create, end])?)?,
+        "the only entry naming any of Begin/EndSponsoringFutureReservesOp; every other \
+         sponsorship entry in this project only shows one ending, never one starting",
+        &[],
+        vec![Check::Roundtrip],
+    ))
+}
+
+/// `ScAddress::MuxedContract`, CAP-0084's new case: a contract address multiplexed with
+/// an integer ID, the contract-address counterpart to CAP-0027's muxed accounts.
+/// CAP-0084's other change -- the `to_muxed_id` field it adds to classic `transfer`/`mint`
+/// event data -- is a fact about a whole ledger's events, not a bare value, so it's
+/// covered by a `tripwire-replay` entry instead, not here.
+fn muxed_contract_address() -> Result<Built> {
+    let contract = ContractId(Hash(key(0x0B, 0x1C).0));
+    let addr = ScVal::Address(ScAddress::MuxedContract(MuxedContract {
+        id: 777,
+        contract_id: contract,
+    }));
+    Ok(built(
+        "muxed-contract-address",
+        "ScAddress::MuxedContract, a contract address multiplexed with an integer ID",
+        Some("CAP-0084"),
+        "ScVal",
+        to_bytes(&addr)?,
+        "id 777 exercises the new ScAddress case the same way muxed-ids-boundary exercises \
+         MuxedAccount's",
+        &[],
+        vec![Check::Roundtrip],
+    ))
+}
+
+/// `CreateClaimableBalanceOp` with a non-trivial predicate tree: `And([BeforeAbsoluteTime,
+/// Not(BeforeAbsoluteTime)])` for one claimant, `Unconditional` for the other -- the same
+/// `And`/`Not` nesting the real captured claim in `tripwire-replay`'s
+/// `captured-pubnet-claimed-sponsored-balance-ledger` entry has, but this project had
+/// never *created* a claimable balance before, only claimed one.
+fn create_claimable_balance_predicate_tree() -> Result<Built> {
+    let source = MuxedAccount::Ed25519(key(0x0C, 0x1D));
+    let claimant_a = account_id(key(0x0D, 0x1E));
+    let claimant_b = account_id(key(0x0E, 0x1F));
+    let predicate = ClaimPredicate::And(VecM::try_from(vec![
+        ClaimPredicate::BeforeAbsoluteTime(2_000_000_000),
+        ClaimPredicate::Not(Some(Box::new(ClaimPredicate::BeforeAbsoluteTime(
+            1_000_000_000,
+        )))),
+    ])?);
+    let op = Operation {
+        source_account: None,
+        body: OperationBody::CreateClaimableBalance(CreateClaimableBalanceOp {
+            asset: Asset::Native,
+            amount: 50_000_000,
+            claimants: VecM::try_from(vec![
+                Claimant::ClaimantTypeV0(ClaimantV0 {
+                    destination: claimant_a,
+                    predicate,
+                }),
+                Claimant::ClaimantTypeV0(ClaimantV0 {
+                    destination: claimant_b,
+                    predicate: ClaimPredicate::Unconditional,
+                }),
+            ])?,
+        }),
+    };
+    Ok(built(
+        "create-claimable-balance-predicate-tree",
+        "CreateClaimableBalanceOp with an And/Not predicate tree for one claimant, Unconditional for the other",
+        Some("CAP-0023"),
+        "TransactionEnvelope",
+        to_bytes(&envelope(source, vec![op])?)?,
+        "the only entry that creates a claimable balance; every other claimable-balance \
+         coverage in this project only claims one that already exists",
+        &[],
+        vec![Check::Roundtrip],
+    ))
+}
+
 /// All entries with their raw bytes, in a stable order.
 pub fn generate_entries() -> Result<Vec<(Entry, Vec<u8>)>> {
     let all = vec![
@@ -621,6 +732,9 @@ pub fn generate_entries() -> Result<Vec<(Entry, Vec<u8>)>> {
         preconditions_v2_extra_signers()?,
         path_payment_strict_send_multi_hop()?,
         clawback_op_enabled_trustline()?,
+        sponsored_account_creation()?,
+        muxed_contract_address()?,
+        create_claimable_balance_predicate_tree()?,
     ];
     Ok(all.into_iter().map(|b| (b.entry, b.bytes)).collect())
 }

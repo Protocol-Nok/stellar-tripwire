@@ -18,7 +18,35 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   per-CAP audit. `docs/cap-coverage.md`: all five CAPs move from "Verified gaps" to
   "Covered" (13 covered, 12 gaps remaining, up from 8/17).
 - Ran the JS reference adapter against all five new entries: 17/17 checks pass.
+- `tripwire-corpus` entry `sponsored-account-creation` (closes #19): the rest of CAP-0033
+  beyond the ending already covered — `BeginSponsoringFutureReservesOp`, a sponsored
+  `CreateAccountOp`, then `EndSponsoringFutureReservesOp`, checked at the operation-shape
+  level only (a corpus entry carries no ledger state, so the resulting account's `ext`
+  isn't checked here). `RevokeSponsorshipOp` and the sponsoring-ID extensions on
+  trustline/offer/data/signer entries stay in `docs/cap-coverage.md`'s gap table.
+- `tripwire-corpus` entry `muxed-contract-address` and `tripwire-replay` entry
+  `cap84-muxed-contract-transfer-event-ledger` (closes #25, CAP-0084): `ScAddress::MuxedContract`
+  as a bare value, plus a SAC `transfer` event to a muxed contract destination.
+  `Observation::AssetTransferred` gains an optional `to_muxed_id` field (present only for
+  this case; omitted, not `null`, otherwise — existing entries are unaffected). Per
+  CAP-0084's own Events section (fetched and read directly, not assumed from the title):
+  `topics` carry only the plain, unmuxed contract address, and the multiplexing ID moves
+  into `data` as `to_muxed_id`, the same demultiplexing CAP-0027 already requires for a
+  muxed G-account destination. `good-indexer.mjs` now reads it out of `data`.
+  `broken-indexer.mjs` already dropped it for free (its `assetTransferred` copy never
+  looked for `to_muxed_id`), so it's now a fifth proven bug; `scripts/prove-detection-replay.sh`
+  requires all five drops.
+- `docs/cap-coverage.md`: CAP-0015, CAP-0019, CAP-0021, CAP-0024, CAP-0035, and CAP-0084
+  move to "Covered"; CAP-0033's gap row narrows to `RevokeSponsorshipOp` and the
+  sponsoring-ID extensions on non-account entries (14 covered, 11 gaps, up from 8/17).
 
+### Fixed
+- The previous `Unreleased` entry above had accidentally deleted this file's `## [0.2.0]`
+  header (an overly broad string match in the edit that added it). Restored here; no
+  content was lost, since everything that belonged under `[0.2.0]` was still present,
+  just unlabeled.
+
+## [0.2.0]
 
 ### Added
 - `docs/wallet-backend-validation.md` runs 4 and 5: wallet-backend#677 checked against

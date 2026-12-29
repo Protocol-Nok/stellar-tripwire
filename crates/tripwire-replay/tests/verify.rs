@@ -242,6 +242,10 @@ fn the_pubnet_entry_embeds_the_real_transaction_and_its_sponsor_is_only_in_the_m
     const TX_HASH: &str = "74484df641d3e35247756d30eb833a30af9bfd516f1ce8394bb593b084cd6410";
     const CLAIMANT: &str = "GBRPHZ3YHXW5ADK3PHEC2SJMC4NDTLX6MA2O2I3KYDPCEXGKRAPLWGGR";
     const SPONSOR: &str = "GAYUSR2YAYWIDOXHJ37IKUOX2MLCBT4EVLXOU2G2VDB34TCWKSL3WC6H";
+    // The claimed balance (CAP-0023), typed in from the same captured transaction.
+    const BALANCE_ID: &str = "0caa7871a23962f7852adb52fbd2c0c9ff7432809dc4d133c996e8d0bf24fe4d";
+    const BALANCE_ASSET: &str = "XBASE:GBWG5LMO26UXYD5YLDYLFBRT5O2TD5453YEPPOG4QKG3PO57OPK6WFCA";
+    const BALANCE_AMOUNT: &str = "25000000000";
 
     let (entry, bytes) = generate_replay_entries()
         .unwrap()
@@ -328,12 +332,17 @@ fn the_pubnet_entry_embeds_the_real_transaction_and_its_sponsor_is_only_in_the_m
         .0;
     assert!(!envelope_bytes.windows(32).any(|w| w == sponsor_key));
 
-    let expected: Vec<_> = [CLAIMANT, SPONSOR]
+    let mut expected: Vec<_> = [CLAIMANT, SPONSOR]
         .iter()
         .map(|a| tripwire_replay::Observation::TransactionParticipant {
             transaction_hash: TX_HASH.to_string(),
             account_id: a.to_string(),
         })
         .collect();
+    expected.push(tripwire_replay::Observation::ClaimableBalanceClaimed {
+        balance_id: BALANCE_ID.to_string(),
+        asset: BALANCE_ASSET.to_string(),
+        amount: BALANCE_AMOUNT.to_string(),
+    });
     assert_eq!(entry.observations, expected);
 }

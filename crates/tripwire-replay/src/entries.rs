@@ -2,21 +2,22 @@
 
 use anyhow::{Context, Result, bail};
 use stellar_xdr::{
-    AccountEntry, AccountEntryExt, AccountId, AlphaNum4, Asset, AssetCode4, ContractEvent,
-    ContractEventBody, ContractEventType, ContractEventV0, ContractId, ContractIdPreimage,
-    ExtensionPoint, GeneralizedTransactionSet, Hash, HashIdPreimage, HashIdPreimageContractId,
-    HostFunction, Int128Parts, InvokeContractArgs, InvokeHostFunctionOp, InvokeHostFunctionResult,
-    LedgerCloseMeta, LedgerCloseMetaExt, LedgerCloseMetaV1, LedgerCloseMetaV2, LedgerEntry,
-    LedgerEntryChange, LedgerEntryChanges, LedgerEntryData, LedgerEntryExt, LedgerHeader,
-    LedgerHeaderExt, LedgerHeaderHistoryEntry, LedgerHeaderHistoryEntryExt, LedgerKey, Limits,
-    Memo, MuxedAccount, Operation, OperationBody, OperationMeta, OperationMetaV2, OperationResult,
-    OperationResultTr, PaymentOp, PaymentResult, Preconditions, PublicKey, ReadXdr, ScAddress,
-    ScString, ScSymbol, ScVal, SequenceNumber, SetOptionsResult, Signer, StellarValue,
-    StellarValueExt, String32, StringM, Thresholds, TimePoint, Transaction, TransactionEnvelope,
-    TransactionEvent, TransactionEventStage, TransactionExt, TransactionMeta, TransactionMetaV3,
-    TransactionMetaV4, TransactionPhase, TransactionResult, TransactionResultExt,
-    TransactionResultMeta, TransactionResultMetaV1, TransactionResultPair, TransactionResultResult,
-    TransactionSetV1, TransactionSignaturePayload, TransactionSignaturePayloadTaggedTransaction,
+    AccountEntry, AccountEntryExt, AccountId, AlphaNum4, Asset, AssetCode4, ClaimableBalanceId,
+    ContractEvent, ContractEventBody, ContractEventType, ContractEventV0, ContractId,
+    ContractIdPreimage, ExtensionPoint, GeneralizedTransactionSet, Hash, HashIdPreimage,
+    HashIdPreimageContractId, HostFunction, Int128Parts, InvokeContractArgs, InvokeHostFunctionOp,
+    InvokeHostFunctionResult, LedgerCloseMeta, LedgerCloseMetaExt, LedgerCloseMetaV1,
+    LedgerCloseMetaV2, LedgerEntry, LedgerEntryChange, LedgerEntryChanges, LedgerEntryData,
+    LedgerEntryExt, LedgerHeader, LedgerHeaderExt, LedgerHeaderHistoryEntry,
+    LedgerHeaderHistoryEntryExt, LedgerKey, Limits, Memo, MuxedAccount, MuxedContract, Operation,
+    OperationBody, OperationMeta, OperationMetaV2, OperationResult, OperationResultTr, PaymentOp,
+    PaymentResult, Preconditions, PublicKey, ReadXdr, ScAddress, ScMap, ScMapEntry, ScString,
+    ScSymbol, ScVal, SequenceNumber, SetOptionsResult, Signer, StellarValue, StellarValueExt,
+    String32, StringM, Thresholds, TimePoint, Transaction, TransactionEnvelope, TransactionEvent,
+    TransactionEventStage, TransactionExt, TransactionMeta, TransactionMetaV3, TransactionMetaV4,
+    TransactionPhase, TransactionResult, TransactionResultExt, TransactionResultMeta,
+    TransactionResultMetaV1, TransactionResultPair, TransactionResultResult, TransactionSetV1,
+    TransactionSignaturePayload, TransactionSignaturePayloadTaggedTransaction,
     TransactionV1Envelope, TrustLineAsset, TrustLineEntry, TrustLineEntryExt, TxSetComponent,
     TxSetComponentTxsMaybeDiscountedFee, Uint256, VecM, WriteXdr,
 };
@@ -583,6 +584,139 @@ fn cap67_classic_payment_transfer_event_ledger() -> Result<(ReplayEntry, Vec<u8>
             to: encode_account_id(&receiver)?,
             asset: asset_str,
             amount: AMOUNT.to_string(),
+            to_muxed_id: None,
+        }],
+    };
+
+    Ok((entry, bytes))
+}
+
+fn encode_contract_id(id: &ContractId) -> String {
+    let ContractId(Hash(bytes)) = id;
+    stellar_strkey::Contract(*bytes).to_string().to_string()
+}
+
+/// A wholly synthetic protocol 23+ ledger: a Soroban call into the USD Stellar Asset
+/// Contract's `transfer()`, with the destination passed as `ScAddress::MuxedContract`
+/// (CAP-0084). Per CAP-0084's own Events section, the resulting `transfer` event's
+/// `topics` carry only the plain, unmuxed contract address -- the multiplexing ID moves
+/// into `data` as `to_muxed_id` (`SCV_U64`), the same demultiplexing CAP-0027 already
+/// requires classic events to do for a muxed G-account destination. An indexer that reads
+/// `to_muxed_id` already for CAP-0027 but never checks for it on a contract-address
+/// destination misses this one.
+fn cap84_muxed_contract_transfer_event_ledger() -> Result<(ReplayEntry, Vec<u8>)> {
+    const LEDGER: u32 = 5;
+    const AMOUNT: i64 = 7_500_000;
+    const MUXED_ID: u64 = 42;
+
+    let sender_key = synthetic_key(0x77, 0x77);
+    let sender = synthetic_account_id(sender_key.clone());
+    let issuer = synthetic_account_id(synthetic_key(0x88, 0x88));
+    let usd = AlphaNum4 {
+        asset_code: AssetCode4(*b"USD\0"),
+        issuer: issuer.clone(),
+    };
+    let asset = Asset::CreditAlphanum4(usd);
+    let asset_str = format!("USD:{}", encode_account_id(&issuer)?);
+    let sac = sac_contract_id(&asset)?;
+    let dest_contract = ContractId(Hash(synthetic_key(0x99, 0x99).0));
+    let dest_contract_strkey = encode_contract_id(&dest_contract);
+    let dest_plain = ScAddress::Contract(dest_contract.clone());
+    let dest_muxed = ScAddress::MuxedContract(MuxedContract {
+        id: MUXED_ID,
+        contract_id: dest_contract,
+    });
+
+    let op = Operation {
+        source_account: None,
+        body: OperationBody::InvokeHostFunction(InvokeHostFunctionOp {
+            host_function: HostFunction::InvokeContract(InvokeContractArgs {
+                contract_address: ScAddress::Contract(sac.clone()),
+                function_name: ScSymbol("transfer".parse()?),
+                args: VecM::try_from(vec![
+                    ScVal::Address(ScAddress::Account(sender.clone())),
+                    ScVal::Address(dest_muxed),
+                    i128_val(AMOUNT),
+                ])?,
+            }),
+            auth: VecM::default(),
+        }),
+    };
+    let tx = TransactionEnvelope::Tx(TransactionV1Envelope {
+        tx: Transaction {
+            source_account: MuxedAccount::Ed25519(sender_key),
+            fee: 100,
+            seq_num: SequenceNumber(1),
+            cond: Preconditions::None,
+            memo: Memo::None,
+            operations: VecM::try_from(vec![op])?,
+            ext: TransactionExt::V0,
+        },
+        signatures: VecM::default(),
+    });
+
+    let data = ScVal::Map(Some(ScMap(VecM::try_from(vec![
+        ScMapEntry {
+            key: ScVal::Symbol(ScSymbol("amount".parse()?)),
+            val: i128_val(AMOUNT),
+        },
+        ScMapEntry {
+            key: ScVal::Symbol(ScSymbol("to_muxed_id".parse()?)),
+            val: ScVal::U64(MUXED_ID),
+        },
+    ])?)));
+    let transfer = contract_event(
+        sac,
+        vec![
+            ScVal::Symbol(ScSymbol("transfer".parse()?)),
+            ScVal::Address(ScAddress::Account(sender.clone())),
+            ScVal::Address(dest_plain),
+            ScVal::String(ScString(StringM::try_from(asset_str.as_str())?)),
+        ],
+        data,
+    )?;
+
+    let ledger = minimal_ledger_v2(
+        LEDGER,
+        &tx,
+        OperationMetaV2 {
+            ext: ExtensionPoint::V0,
+            changes: LedgerEntryChanges(VecM::default()),
+            events: VecM::try_from(vec![transfer])?,
+        },
+        vec![],
+        OperationResultTr::InvokeHostFunction(InvokeHostFunctionResult::Success(zero_hash())),
+    )?;
+    let bytes = ledger.to_xdr(Limits::none())?;
+
+    let entry = ReplayEntry {
+        id: "cap84-muxed-contract-transfer-event-ledger".to_string(),
+        title: "A SAC transfer to a muxed contract address: topics carry the plain contract \
+                address, data carries to_muxed_id"
+            .to_string(),
+        cap: Some("CAP-0084".to_string()),
+        file: "entries/cap84-muxed-contract-transfer-event-ledger.xdr".to_string(),
+        sha256: sha256_hex(&bytes),
+        source: Source {
+            kind: SourceKind::Synthetic,
+            detail: "Everything here is constructed: a Soroban InvokeHostFunction call into \
+                     the USD Stellar Asset Contract's transfer(), with the destination passed \
+                     as ScAddress::MuxedContract { id: 42, .. }. Per CAP-0084's own \
+                     Specification and Events sections (read directly, not assumed from the \
+                     title): the resulting transfer event's topics carry only the plain, \
+                     unmuxed contract address, and the multiplexing ID moves into data as \
+                     to_muxed_id (SCV_U64) instead -- introducing no new event format, per the \
+                     CAP's own text, just reusing CAP-0067's data-map convention. No public \
+                     sighting: added because this project's own per-CAP audit flagged it."
+                .to_string(),
+        },
+        sightings: vec![],
+        observations: vec![Observation::AssetTransferred {
+            from: encode_account_id(&sender)?,
+            to: dest_contract_strkey,
+            asset: asset_str,
+            amount: AMOUNT.to_string(),
+            to_muxed_id: Some(MUXED_ID.to_string()),
         }],
     };
 
@@ -639,6 +773,67 @@ fn accounts_changed_by_operations(operations: &[OperationMetaV2]) -> Result<Vec<
     Ok(accounts)
 }
 
+/// `CODE:ISSUER` for a credit asset, `"native"` for XLM. Mirrors the JS reference
+/// indexer's `canonicalAsset`.
+fn canonical_asset_str(asset: &Asset) -> Result<String> {
+    Ok(match asset {
+        Asset::Native => "native".to_string(),
+        Asset::CreditAlphanum4(a) => format!(
+            "{}:{}",
+            String::from_utf8_lossy(&a.asset_code.0).trim_end_matches('\0'),
+            encode_account_id(&a.issuer)?
+        ),
+        Asset::CreditAlphanum12(a) => format!(
+            "{}:{}",
+            String::from_utf8_lossy(&a.asset_code.0).trim_end_matches('\0'),
+            encode_account_id(&a.issuer)?
+        ),
+    })
+}
+
+/// Every `ClaimableBalanceEntry` any operation's meta removes (a `ClaimClaimableBalanceOp`,
+/// CAP-0023), matched against that same operation's own `State`/`Updated`/`Created` change
+/// for the entry -- which carries the asset and amount the bare `Removed` key doesn't.
+fn claimed_balances(operations: &[OperationMetaV2]) -> Result<Vec<Observation>> {
+    let mut out = Vec::new();
+    for op in operations {
+        for change in op.changes.0.iter() {
+            let LedgerEntryChange::Removed(LedgerKey::ClaimableBalance(removed)) = change else {
+                continue;
+            };
+            let ClaimableBalanceId::ClaimableBalanceIdTypeV0(Hash(removed_id)) =
+                &removed.balance_id;
+            let entry = op.changes.0.iter().find_map(|c| {
+                let data = match c {
+                    LedgerEntryChange::Created(e)
+                    | LedgerEntryChange::Updated(e)
+                    | LedgerEntryChange::State(e)
+                    | LedgerEntryChange::Restored(e) => Some(&e.data),
+                    LedgerEntryChange::Removed(_) => None,
+                }?;
+                match data {
+                    LedgerEntryData::ClaimableBalance(cb) => {
+                        let ClaimableBalanceId::ClaimableBalanceIdTypeV0(Hash(id)) = &cb.balance_id;
+                        (id == removed_id).then_some(cb)
+                    }
+                    _ => None,
+                }
+            });
+            let Some(cb) = entry else {
+                bail!(
+                    "a ClaimableBalanceEntry was removed with no matching State/Updated/Created change in the same operation"
+                );
+            };
+            out.push(Observation::ClaimableBalanceClaimed {
+                balance_id: hex::encode(removed_id),
+                asset: canonical_asset_str(&cb.asset)?,
+                amount: cb.amount.to_string(),
+            });
+        }
+    }
+    Ok(out)
+}
+
 /// A real pubnet transaction in which an operation changes an account the envelope never
 /// names. The claimant adds a trustline and claims a claimable balance that a third
 /// account sponsored. Claiming it releases the sponsor's reserve, so the operation meta
@@ -669,6 +864,7 @@ fn captured_pubnet_claimed_sponsored_balance_ledger() -> Result<(ReplayEntry, Ve
         bail!("expected the captured transaction's meta to be V4");
     };
     let participants = accounts_changed_by_operations(&meta.operations)?;
+    let claims = claimed_balances(&meta.operations)?;
     let transaction_hash = hex::encode(hash.0);
 
     let ledger = LedgerCloseMeta::V2(LedgerCloseMetaV2 {
@@ -707,7 +903,11 @@ fn captured_pubnet_claimed_sponsored_balance_ledger() -> Result<(ReplayEntry, Ve
                  generator recomputes the hash from the envelope and requires it to match the \
                  result pair. The ledger around them is synthetic: header (real ledger_seq \
                  and protocol version, zeroed hashes and close time) and a one-transaction \
-                 tx set. Found in a published sweep of pubnet ledgers on wallet-backend#677."
+                 tx set. Found in a published sweep of pubnet ledgers on wallet-backend#677. \
+                 The same operation is also this project's only coverage of CAP-0023's \
+                 ClaimClaimableBalanceOp: its meta carries the full ClaimableBalanceEntry \
+                 (claimants, predicates, asset, amount) in a State change immediately before \
+                 the Removed key for the same balance ID."
             ),
         },
         sightings: vec![format!("{WALLET_BACKEND}/677")],
@@ -717,6 +917,7 @@ fn captured_pubnet_claimed_sponsored_balance_ledger() -> Result<(ReplayEntry, Ve
                 transaction_hash: transaction_hash.clone(),
                 account_id,
             })
+            .chain(claims)
             .collect(),
     };
 
@@ -736,5 +937,6 @@ pub fn generate_replay_entries() -> Result<Vec<(ReplayEntry, Vec<u8>)>> {
         cap73_sac_trust_ledger()?,
         cap67_classic_payment_transfer_event_ledger()?,
         captured_pubnet_claimed_sponsored_balance_ledger()?,
+        cap84_muxed_contract_transfer_event_ledger()?,
     ])
 }

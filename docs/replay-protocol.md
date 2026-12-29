@@ -20,10 +20,11 @@ The corpus directory, containing `manifest.json` and `entries/*.xdr` -- one raw
 would use), and reports what it extracted.
 
 Entries aren't all the same `LedgerCloseMeta` version. Some are `V1` with
-`TransactionMeta::V3`. `cap67-classic-payment-transfer-event-ledger` and
-`captured-pubnet-claimed-sponsored-balance-ledger` are `V2` (CAP-0063) with
-`TransactionMeta::V4` (CAP-0067), the shape a protocol-23 node emits; the second carries a
-real pubnet transaction's meta unchanged. An adapter that handles only one version will
+`TransactionMeta::V3`. `cap67-classic-payment-transfer-event-ledger`,
+`captured-pubnet-claimed-sponsored-balance-ledger`, and
+`cap84-muxed-contract-transfer-event-ledger` are `V2` (CAP-0063) with
+`TransactionMeta::V4` (CAP-0067), the shape a protocol-23 node emits; the pubnet one
+carries a real transaction's meta unchanged. An adapter that handles only one version will
 show the other entries as `missing`, and that is a real finding about the indexer.
 
 ## Output
@@ -54,8 +55,9 @@ A closed set, matched by exact structural equality, so field values must use the
 |---|---|---|
 | `signer_added` | `account_id`, `signer_key` | Both strkeys. `signer_key` can be a long `P...` CAP-0040 signed-payload key; report it in full |
 | `trustline_created` | `account_id`, `asset` | `asset` is `CODE:ISSUER`, or `native`. Counts whichever operation created it, including a Soroban `InvokeHostFunction` (CAP-0073) |
-| `asset_transferred` | `from`, `to`, `asset`, `amount` | `from`/`to` are strkeys, `asset` is `CODE:ISSUER` or `native`, and `amount` is a decimal integer string in stroops. Since CAP-0067 a classic operation reports this as a `transfer` contract event on its own operation meta, with no Soroban meta in the transaction |
+| `asset_transferred` | `from`, `to`, `asset`, `amount`, `to_muxed_id` (optional) | `from`/`to` are strkeys, `asset` is `CODE:ISSUER` or `native`, and `amount` is a decimal integer string in stroops. Since CAP-0067 a classic operation reports this as a `transfer` contract event on its own operation meta, with no Soroban meta in the transaction. `to_muxed_id` is present only when the destination is a muxed contract address (CAP-0084): `to` stays the plain, unmuxed contract address found in `topics`, and `to_muxed_id` is the multiplexing ID (decimal `u64`) CAP-0084 moves into `data` instead — present or absent, never any other value, so an entry without it must omit the field, not send `null` |
 | `transaction_participant` | `transaction_hash`, `account_id` | `transaction_hash` is the lowercase hex hash from the result pair, `account_id` a strkey. Every account whose account entry an operation of a successful transaction changes, whether or not the envelope names it |
+| `claimable_balance_claimed` | `balance_id`, `asset`, `amount` | `balance_id` is lowercase hex of the `Hash` inside `ClaimableBalanceIdTypeV0`, `asset` is `CODE:ISSUER` or `native`, `amount` a decimal integer string in stroops. A `ClaimClaimableBalanceOp` (CAP-0023) removes the entry by key alone; `asset`/`amount` only exist in the same operation's own `State`/`Updated`/`Created` change for that balance ID, immediately before the `Removed` key |
 
 ## Comparison
 
