@@ -6,14 +6,17 @@
 
 use anyhow::Result;
 use stellar_xdr::{
-    AccountId, AlphaNum4, Asset, AssetCode4, BytesM, ChangeTrustAsset, ContractId, Hash,
-    Int128Parts, InvokeContractArgs, Limits, LiquidityPoolConstantProductParameters,
+    AccountId, AlphaNum4, Asset, AssetCode4, BytesM, ChangeTrustAsset, ClawbackOp, ContractId,
+    Duration, FeeBumpTransaction, FeeBumpTransactionEnvelope, FeeBumpTransactionInnerTx, Hash,
+    Int128Parts, InvokeContractArgs, LedgerBounds, Limits, LiquidityPoolConstantProductParameters,
     LiquidityPoolParameters, Memo, MuxedAccount, MuxedAccountMed25519, Operation, OperationBody,
-    PaymentOp, Preconditions, PublicKey, ScAddress, ScBytes, ScMap, ScMapEntry, ScSymbol, ScVal,
-    ScVec, SequenceNumber, SetOptionsOp, Signer, SignerKey, SignerKeyEd25519SignedPayload,
+    PathPaymentStrictSendOp, PaymentOp, Preconditions, PreconditionsV2, PublicKey, ScAddress,
+    ScBytes, ScMap, ScMapEntry, ScSymbol, ScVal, ScVec, SequenceNumber, SetOptionsOp,
+    SetTrustLineFlagsOp, Signer, SignerKey, SignerKeyEd25519SignedPayload,
     SorobanAddressCredentials, SorobanAuthorizationEntry, SorobanAuthorizedFunction,
     SorobanAuthorizedInvocation, SorobanCredentials, StringM, Transaction, TransactionEnvelope,
-    TransactionExt, TransactionV1Envelope, Uint256, VecM, WriteXdr,
+    TransactionExt, TransactionV0, TransactionV0Envelope, TransactionV0Ext, TransactionV1Envelope,
+    TrustLineFlags, Uint256, VecM, WriteXdr,
 };
 
 use crate::{Check, Entry, Source, SourceKind, sha256_hex};
@@ -402,6 +405,208 @@ fn soroban_auth_entry() -> Result<Built> {
     ))
 }
 
+/// A fee-bumped payment: `FeeBumpTransactionEnvelope` wrapping a `TransactionV1Envelope`,
+/// with the fee source distinct from the inner transaction's own source account.
+fn fee_bump_envelope() -> Result<Built> {
+    let inner_source = MuxedAccount::Ed25519(key(0x11, 0x22));
+    let fee_source = MuxedAccount::Ed25519(key(0x33, 0x44));
+    let op = Operation {
+        source_account: None,
+        body: OperationBody::Payment(PaymentOp {
+            destination: MuxedAccount::Ed25519(key(0x55, 0x66)),
+            asset: Asset::Native,
+            amount: 1,
+        }),
+    };
+    let inner = match envelope(inner_source, vec![op])? {
+        TransactionEnvelope::Tx(v1) => v1,
+        _ => unreachable!("envelope() always returns Tx"),
+    };
+    let fee_bump = FeeBumpTransactionEnvelope {
+        tx: FeeBumpTransaction {
+            fee_source,
+            fee: 200,
+            inner_tx: FeeBumpTransactionInnerTx::Tx(inner),
+            ext: stellar_xdr::FeeBumpTransactionExt::V0,
+        },
+        signatures: VecM::default(),
+    };
+    Ok(built(
+        "fee-bump-transaction-envelope",
+        "FeeBumpTransactionEnvelope whose fee source differs from the inner transaction's source",
+        Some("CAP-0015"),
+        "TransactionEnvelope",
+        to_bytes(&TransactionEnvelope::TxFeeBump(fee_bump))?,
+        "a decoder that unwraps straight to the inner Tx and reads its source as the fee payer \
+         would attribute the bumped fee to the wrong account",
+        &[],
+        vec![Check::Roundtrip],
+    ))
+}
+
+/// A pre-CAP-0019 `TransactionV0Envelope`, whose source account is a bare `Uint256`
+/// rather than a `MuxedAccount`.
+fn tx_v0_envelope() -> Result<Built> {
+    let op = Operation {
+        source_account: None,
+        body: OperationBody::Payment(PaymentOp {
+            destination: MuxedAccount::Ed25519(key(0x77, 0x88)),
+            asset: Asset::Native,
+            amount: 1,
+        }),
+    };
+    let tx_v0 = TransactionV0Envelope {
+        tx: TransactionV0 {
+            source_account_ed25519: key(0x01, 0x12),
+            fee: 100,
+            seq_num: SequenceNumber(1),
+            time_bounds: None,
+            memo: Memo::None,
+            operations: VecM::try_from(vec![op])?,
+            ext: TransactionV0Ext::V0,
+        },
+        signatures: VecM::default(),
+    };
+    Ok(built(
+        "tx-v0-envelope",
+        "Legacy TransactionV0Envelope, whose source account is a bare uint256, not a MuxedAccount",
+        Some("CAP-0019"),
+        "TransactionEnvelope",
+        to_bytes(&TransactionEnvelope::TxV0(tx_v0))?,
+        "code that assumes every envelope's source account is MuxedAccount-shaped \
+         (the Tx and TxFeeBump cases) breaks on the one legacy case that isn't",
+        &[],
+        vec![Check::Roundtrip],
+    ))
+}
+
+/// A transaction whose preconditions are `PreconditionsV2` with every field populated:
+/// time bounds, ledger bounds, a min sequence number, min-seq-age/gap, and two extra signers.
+fn preconditions_v2_extra_signers() -> Result<Built> {
+    let op = Operation {
+        source_account: None,
+        body: OperationBody::Payment(PaymentOp {
+            destination: MuxedAccount::Ed25519(key(0x99, 0xAA)),
+            asset: Asset::Native,
+            amount: 1,
+        }),
+    };
+    let cond = Preconditions::V2(PreconditionsV2 {
+        time_bounds: None,
+        ledger_bounds: Some(LedgerBounds {
+            min_ledger: 100,
+            max_ledger: 200_000,
+        }),
+        min_seq_num: Some(SequenceNumber(0)),
+        min_seq_age: Duration(3_600),
+        min_seq_ledger_gap: 5,
+        extra_signers: VecM::try_from(vec![
+            SignerKey::Ed25519(key(0xBB, 0xCC)),
+            SignerKey::HashX(key(0xDD, 0xEE)),
+        ])?,
+    });
+    let tx = TransactionEnvelope::Tx(TransactionV1Envelope {
+        tx: Transaction {
+            source_account: MuxedAccount::Ed25519(key(0x02, 0x13)),
+            fee: 100,
+            seq_num: SequenceNumber(1),
+            cond,
+            memo: Memo::None,
+            operations: VecM::try_from(vec![op])?,
+            ext: TransactionExt::V0,
+        },
+        signatures: VecM::default(),
+    });
+    Ok(built(
+        "preconditions-v2-extra-signers",
+        "PreconditionsV2 with ledger bounds, min sequence age/gap, and two extra signers",
+        Some("CAP-0021"),
+        "TransactionEnvelope",
+        to_bytes(&tx)?,
+        "every transaction this project otherwise builds uses Preconditions::None; code that \
+         only ever saw that case has no reason to have handled extraSigners correctly",
+        &[],
+        vec![Check::Roundtrip],
+    ))
+}
+
+/// A `PathPaymentStrictSendOp` with a two-asset path, so a direct-hop payment and a
+/// multi-hop one don't look the same.
+fn path_payment_strict_send_multi_hop() -> Result<Built> {
+    let issuer = account_id(key(0x03, 0x14));
+    let asset = |code: &[u8; 4]| {
+        Asset::CreditAlphanum4(AlphaNum4 {
+            asset_code: AssetCode4(*code),
+            issuer: issuer.clone(),
+        })
+    };
+    let op = Operation {
+        source_account: None,
+        body: OperationBody::PathPaymentStrictSend(PathPaymentStrictSendOp {
+            send_asset: asset(b"USD\0"),
+            send_amount: 1_000_000,
+            destination: MuxedAccount::Ed25519(key(0x04, 0x15)),
+            dest_asset: asset(b"EUR\0"),
+            dest_min: 1,
+            path: VecM::try_from(vec![asset(b"BTC\0"), asset(b"XLM\0")])?,
+        }),
+    };
+    Ok(built(
+        "path-payment-strict-send-multi-hop",
+        "PathPaymentStrictSendOp routed through two intermediate assets",
+        Some("CAP-0024"),
+        "TransactionEnvelope",
+        to_bytes(&envelope(MuxedAccount::Ed25519(key(0x05, 0x16)), vec![op])?)?,
+        "a direct two-asset hop and this multi-hop path decode identically except for `path`'s \
+         length; code that only ever saw a direct payment has no reason to read `path` at all",
+        &[],
+        vec![Check::Roundtrip],
+    ))
+}
+
+/// Setting the CAP-0035 trustline clawback-enabled flag, then clawing back from that
+/// same trustline, in one transaction.
+fn clawback_op_enabled_trustline() -> Result<Built> {
+    let trustor_key = key(0x06, 0x17);
+    let trustor = account_id(trustor_key.clone());
+    let issuer = account_id(key(0x07, 0x18));
+    let asset = Asset::CreditAlphanum4(AlphaNum4 {
+        asset_code: AssetCode4(*b"CLW\0"),
+        issuer,
+    });
+    let set_flags = Operation {
+        source_account: None,
+        body: OperationBody::SetTrustLineFlags(SetTrustLineFlagsOp {
+            trustor: trustor.clone(),
+            asset: asset.clone(),
+            clear_flags: 0,
+            set_flags: TrustLineFlags::TrustlineClawbackEnabledFlag as u32,
+        }),
+    };
+    let clawback = Operation {
+        source_account: None,
+        body: OperationBody::Clawback(ClawbackOp {
+            asset,
+            from: MuxedAccount::Ed25519(trustor_key),
+            amount: 500,
+        }),
+    };
+    Ok(built(
+        "clawback-op-enabled-trustline",
+        "SetTrustLineFlags enabling clawback, then ClawbackOp against that trustline",
+        Some("CAP-0035"),
+        "TransactionEnvelope",
+        to_bytes(&envelope(
+            MuxedAccount::Ed25519(key(0x08, 0x19)),
+            vec![set_flags, clawback],
+        )?)?,
+        "demonstrates both the operation and the trustline flag that gates it in one entry: \
+         ClawbackOp alone says nothing about whether the issuer ever actually enabled it",
+        &[],
+        vec![Check::Roundtrip],
+    ))
+}
+
 /// All entries with their raw bytes, in a stable order.
 pub fn generate_entries() -> Result<Vec<(Entry, Vec<u8>)>> {
     let all = vec![
@@ -411,6 +616,11 @@ pub fn generate_entries() -> Result<Vec<(Entry, Vec<u8>)>> {
         signed_payload_signer()?,
         captured_signed_payload_signer()?,
         soroban_auth_entry()?,
+        fee_bump_envelope()?,
+        tx_v0_envelope()?,
+        preconditions_v2_extra_signers()?,
+        path_payment_strict_send_multi_hop()?,
+        clawback_op_enabled_trustline()?,
     ];
     Ok(all.into_iter().map(|b| (b.entry, b.bytes)).collect())
 }

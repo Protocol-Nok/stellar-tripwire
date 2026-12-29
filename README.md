@@ -169,8 +169,8 @@ The hardening guide tells indexer authors to check "what changed" against
 every operation type any CAP allows to produce it — so
 [`docs/cap-coverage.md`](docs/cap-coverage.md) holds this project to the
 same standard, against itself. It's a real audit, fetched from the live
-`stellar/stellar-protocol` CAP index rather than worked from memory: 8 CAPs
-have real corpus/replay coverage (CAP-0033 only partly), 17 more are verified, read-in-depth gaps
+`stellar/stellar-protocol` CAP index rather than worked from memory: 13 CAPs
+have real corpus/replay coverage (CAP-0033 only partly), 12 more are verified, read-in-depth gaps
 (several already touching this project's own code — `evicted_keys` and
 `SorobanAuthorizationEntry` are fields `tripwire-replay` already sets,
 always empty), and the rest are scoped out with a stated reason or flagged
