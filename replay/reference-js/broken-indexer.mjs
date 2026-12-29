@@ -20,11 +20,19 @@
 //   TransactionMeta union, set only on version-0 meta. On V1-V4 meta that arm is absent,
 //   the helper returns nothing, and an account changed only in operation meta (a sponsor
 //   whose reserve a claimed claimable balance releases) is never a participant.
+// - CAP-0084: its transfer-event parser never looks for `to_muxed_id` in `data`, so a
+//   transfer to a muxed contract address reports the plain contract address but silently
+//   drops which multiplexed ID it actually went to -- the same class of mistake as the
+//   CAP-0040 bug above, just one CAP later and one field over.
+// - CAP-0023: it never looks for a ClaimableBalance entry change at all, so a
+//   ClaimClaimableBalanceOp's removed entry (the pubnet #677 ledger has one) is silently
+//   unreported -- it has no code path for this ledger-entry type, the same class of gap
+//   as the CAP-0073 trustline bug, just a different entry type.
 //
 // It reads LedgerCloseMeta V1 and V2 and TransactionMeta V3 and V4 -- a protocol-23 ledger
 // isn't the bug here, so it must be a DROP and not a whole-ledger miss.
 //
-// All four bugs leave the indexer processing the ledger fine -- it just reports the wrong
+// All six bugs leave the indexer processing the ledger fine -- it just reports the wrong
 // fact, which the replay harness should catch as a DROP, not a crash.
 //
 //   node broken-indexer.mjs <corpus-dir>

@@ -69,6 +69,13 @@ pub enum Observation {
         to: String,
         asset: String,
         amount: String,
+        /// Present only when the destination is a muxed contract address (CAP-0084): the
+        /// `to` above is the plain, unmuxed contract address found in `topics` (CAP-0084
+        /// keeps multiplexing out of topics), and this is the multiplexing ID (a decimal
+        /// `u64`) CAP-0084 moves into `data` as `to_muxed_id` instead -- the same
+        /// demultiplexing CAP-0027 already requires for a muxed G-account destination.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to_muxed_id: Option<String>,
     },
     /// `account_id` is a participant in the transaction `transaction_hash` (lowercase hex):
     /// its account entry changed in the meta of one of that successful transaction's
@@ -79,5 +86,17 @@ pub enum Observation {
     TransactionParticipant {
         transaction_hash: String,
         account_id: String,
+    },
+    /// A `ClaimableBalanceEntry` with ID `balance_id` (lowercase hex of the `Hash` inside
+    /// `ClaimableBalanceIdTypeV0`) carrying `amount` (a decimal integer string, in
+    /// stroops) of `asset` (canonical `CODE:ISSUER`, or `"native"`) was claimed: removed
+    /// from the ledger by a `ClaimClaimableBalanceOp` (CAP-0023). The point: the entry's
+    /// own `State` change (its full claimants and predicates) appears in the same
+    /// operation's meta right before its `Removed` key -- an indexer that only watches
+    /// for the `Removed` key loses the amount and asset the balance held.
+    ClaimableBalanceClaimed {
+        balance_id: String,
+        asset: String,
+        amount: String,
     },
 }
